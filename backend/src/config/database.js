@@ -62,4 +62,56 @@ const testConnection = async () => {
   }
 };
 
-module.exports = { pool, query, getClient, transaction, testConnection };
+const autoInit = async () => {
+  try {
+    // Check if users table exists
+    const tableCheck = await pool.query(
+      "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users')"
+    );
+
+    if (tableCheck.rows[0].exists) {
+      console.log('Database schema already initialized');
+      return true;
+    }
+
+    console.log('Database schema not found, running auto-initialization...');
+
+    const fs = require('fs');
+    const path = require('path');
+    const possiblePaths = [
+      path.resolve(__dirname, '../../../db'),       // local dev: backend/src/config -> repo/db
+      path.resolve(__dirname, '../../sql'),          // Docker: /app/src/config -> /app/sql
+      '/app/sql',
+    ];
+
+    let dbDir = null;
+    for (const p of possiblePaths) {
+      if (fs.existsSync(path.join(p, 'init.sql'))) {
+        dbDir = p;
+        break;
+      }
+    }
+
+    if (!dbDir) {
+      console.error('Could not find init.sql in any of:', possiblePaths);
+      return false;
+    }
+
+    const initSql = fs.readFileSync(path.join(dbDir, 'init.sql'), 'utf8');
+    await pool.query(initSql);
+    console.log('Schema created from init.sql');
+
+    const seedPath = path.join(dbDir, 'seed.sql');
+    if (fs.existsSync(seedPath)) {
+      await pool.query(fs.readFileSync(seedPath, 'utf8'));
+      console.log('Seed data inserted from seed.sql');
+    }
+
+    return true;
+  } catch (err) {
+    console.error('Auto-initialization failed:', err.message);
+    return false;
+  }
+};
+
+module.exports = { pool, query, getClient, transaction, testConnection, autoInit };

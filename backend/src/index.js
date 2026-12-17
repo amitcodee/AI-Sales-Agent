@@ -88,7 +88,9 @@ app.listen(PORT, config.api.host, async () => {
   console.log(`Environment: ${config.nodeEnv}`);
 
   const dbOk = await db.testConnection();
-  if (!dbOk) {
+  if (dbOk) {
+    await db.autoInit();
+  } else {
     console.warn('WARNING: Database connection failed. API will run but database features unavailable.');
   }
 });
