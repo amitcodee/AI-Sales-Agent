@@ -4,15 +4,15 @@ require('dotenv').config({ path: path.resolve(__dirname, '../../../.env') });
 const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   api: {
-    port: parseInt(process.env.API_PORT, 10) || 3001,
+    port: parseInt(process.env.API_PORT || process.env.PORT, 10) || 3001,
     host: process.env.API_HOST || '0.0.0.0',
   },
   db: {
-    host: process.env.POSTGRES_HOST || 'localhost',
-    port: parseInt(process.env.POSTGRES_PORT, 10) || 5432,
-    database: process.env.POSTGRES_DB || 'ai_sales_agent',
-    user: process.env.POSTGRES_USER || 'sales_agent',
-    password: process.env.POSTGRES_PASSWORD || '',
+    host: process.env.POSTGRES_HOST || process.env.DB_HOST || 'localhost',
+    port: parseInt(process.env.POSTGRES_PORT || process.env.DB_PORT, 10) || 5432,
+    database: process.env.POSTGRES_DB || process.env.DB_NAME || 'ai_sales_agent',
+    user: process.env.POSTGRES_USER || process.env.DB_USER || 'sales_agent',
+    password: process.env.POSTGRES_PASSWORD || process.env.DB_PASSWORD || '',
   },
   jwt: {
     secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-me',
@@ -22,7 +22,7 @@ const config = {
     rounds: parseInt(process.env.BCRYPT_ROUNDS, 10) || 12,
   },
   ollama: {
-    baseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    baseUrl: process.env.OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://localhost:11434',
     model: process.env.OLLAMA_MODEL || 'mistral',
     timeout: parseInt(process.env.OLLAMA_TIMEOUT, 10) || 120000,
   },
@@ -45,18 +45,18 @@ const config = {
     pollInterval: parseInt(process.env.IMAP_POLL_INTERVAL, 10) || 60,
   },
   notifications: {
-    email1: process.env.NOTIFY_EMAIL_1 || '',
-    email2: process.env.NOTIFY_EMAIL_2 || '',
+    email1: process.env.NOTIFY_EMAIL_1 || process.env.NOTIFICATION_EMAIL_1 || '',
+    email2: process.env.NOTIFY_EMAIL_2 || process.env.NOTIFICATION_EMAIL_2 || '',
   },
   n8n: {
     baseUrl: process.env.N8N_BASE_URL || 'https://n8n.sukeerat.com',
-    webhookSecret: process.env.N8N_WEBHOOK_SECRET || '',
+    webhookSecret: process.env.N8N_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || '',
   },
   rateLimit: {
     dailyEmailLimit: parseInt(process.env.DAILY_EMAIL_LIMIT, 10) || 50,
     perDomainHourlyLimit: parseInt(process.env.PER_DOMAIN_HOURLY_LIMIT, 10) || 5,
-    apiWindowMs: parseInt(process.env.API_RATE_LIMIT_WINDOW, 10) || 900000,
-    apiMax: parseInt(process.env.API_RATE_LIMIT_MAX, 10) || 100,
+    apiWindowMs: parseInt(process.env.API_RATE_LIMIT_WINDOW || process.env.RATE_LIMIT_WINDOW, 10) || 900000,
+    apiMax: parseInt(process.env.API_RATE_LIMIT_MAX || process.env.RATE_LIMIT_MAX, 10) || 100,
   },
   security: {
     corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
