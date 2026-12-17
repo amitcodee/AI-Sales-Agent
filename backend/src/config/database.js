@@ -71,6 +71,17 @@ const autoInit = async () => {
 
     if (tableCheck.rows[0].exists) {
       console.log('Database schema already initialized');
+      // Ensure admin user exists even if schema was created externally
+      const userCheck = await pool.query("SELECT id FROM users WHERE email = 'admin@salesagent.local'");
+      if (userCheck.rows.length === 0) {
+        const bcrypt = require('bcrypt');
+        const hash = await bcrypt.hash('admin123', 12);
+        await pool.query(
+          "INSERT INTO users (email, password_hash, full_name, role) VALUES ($1, $2, 'Admin User', 'admin') ON CONFLICT (email) DO NOTHING",
+          ['admin@salesagent.local', hash]
+        );
+        console.log('Default admin user created');
+      }
       return true;
     }
 
