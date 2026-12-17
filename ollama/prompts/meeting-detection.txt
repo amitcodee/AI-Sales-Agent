@@ -1,0 +1,27 @@
+Analyze this email for meeting/call scheduling details.
+
+Email:
+{{email_text}}
+
+Extract meeting information if present:
+- Is a meeting being proposed or confirmed?
+- Specific dates/times mentioned?
+- Meeting type (call, video, in-person)?
+- Meeting link provided?
+
+Rules:
+- Only set status "confirmed" if there is CLEAR confirmation
+- "Proposed" means dates are suggested but not agreed
+- Do not assume confirmation from vague interest
+- Extract timezone if mentioned
+
+Output format (JSON only):
+{
+  "has_meeting": true/false,
+  "meeting_type": "call/video_call/in_person/unknown",
+  "status": "proposed/confirmed/rescheduled/cancelled",
+  "proposed_dates": ["ISO date strings or descriptions"],
+  "time_zone": "timezone or null",
+  "meeting_link": "URL or null",
+  "notes": "Brief context"
+}

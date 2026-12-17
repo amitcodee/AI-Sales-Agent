@@ -1,0 +1,112 @@
+{
+  "name": "03 - Business Website Research",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "research-lead",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "research-lead"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT l.*, r.id AS existing_research_id FROM leads l LEFT JOIN research r ON r.lead_id = l.id WHERE l.id = '{{$json.body.lead_id}}' LIMIT 1",
+        "options": {}
+      },
+      "id": "get-lead",
+      "name": "Get Lead Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{$json.website}}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": true } }
+        }
+      },
+      "id": "fetch-website",
+      "name": "Fetch Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = $input.first().json.body || '';\n\n// Extract text content (strip HTML tags)\nlet text = html.replace(/<script[^>]*>[\\s\\S]*?<\\/script>/gi, '')\n  .replace(/<style[^>]*>[\\s\\S]*?<\\/style>/gi, '')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .substring(0, 4000);\n\n// Extract title\nconst titleMatch = html.match(/<title[^>]*>([^<]+)<\\/title>/i);\nconst title = titleMatch ? titleMatch[1].trim() : '';\n\n// Detect technologies\nconst techs = [];\nconst htmlLower = html.toLowerCase();\nif (htmlLower.includes('wp-content')) techs.push('WordPress');\nif (htmlLower.includes('shopify')) techs.push('Shopify');\nif (htmlLower.includes('wix')) techs.push('Wix');\nif (htmlLower.includes('react') || htmlLower.includes('__next')) techs.push('React');\nif (htmlLower.includes('bootstrap')) techs.push('Bootstrap');\nif (htmlLower.includes('jquery')) techs.push('jQuery');\n\nconst hasForm = html.includes('<form') || html.includes('type=\"email\"');\nconst hasSSL = $input.first().json.url?.startsWith('https');\n\nreturn [{ json: { text, title, technologies: techs, has_contact_form: hasForm, has_ssl: hasSSL } }];"
+      },
+      "id": "extract-content",
+      "name": "Extract Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.OLLAMA_BASE_URL || 'http://localhost:11434'}}/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OLLAMA_MODEL || 'mistral', prompt: 'Analyze this business. Company: ' + $node['Get Lead Data'].json.company_name + '. Website content: ' + $json.text.substring(0, 3000) + '. Respond with JSON: {\"summary\": \"...\", \"services_offered\": [], \"pain_points\": [], \"opportunities\": [], \"tech_stack\": [], \"website_issues\": [], \"missing_features\": []}', system: 'You are a business analyst. Only report confirmed issues. Output valid JSON only.', stream: false, options: { temperature: 0.3 } }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "ai-analyze",
+      "name": "AI Analysis (Ollama)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nlet analysis;\ntry {\n  analysis = JSON.parse(response.response);\n} catch {\n  const match = response.response.match(/\\{[\\s\\S]*\\}/);\n  analysis = match ? JSON.parse(match[0]) : { summary: response.response };\n}\n\nconst leadData = $node['Get Lead Data'].json;\nconst extracted = $node['Extract Content'].json;\n\nreturn [{ json: {\n  lead_id: leadData.id,\n  summary: analysis.summary || '',\n  services_offered: analysis.services_offered || [],\n  pain_points: analysis.pain_points || [],\n  opportunities: analysis.opportunities || [],\n  tech_stack: [...(analysis.tech_stack || []), ...(extracted.technologies || [])],\n  website_issues: analysis.website_issues || [],\n  missing_features: analysis.missing_features || [],\n  ai_model_used: response.model || 'unknown',\n  raw_data: { title: extracted.title, has_form: extracted.has_contact_form, has_ssl: extracted.has_ssl }\n} }];"
+      },
+      "id": "format-research",
+      "name": "Format Research",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/research",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "save-research",
+      "name": "Save Research",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": { "main": [[{ "node": "Get Lead Data", "type": "main", "index": 0 }]] },
+    "Get Lead Data": { "main": [[{ "node": "Fetch Website", "type": "main", "index": 0 }]] },
+    "Fetch Website": { "main": [[{ "node": "Extract Content", "type": "main", "index": 0 }]] },
+    "Extract Content": { "main": [[{ "node": "AI Analysis (Ollama)", "type": "main", "index": 0 }]] },
+    "AI Analysis (Ollama)": { "main": [[{ "node": "Format Research", "type": "main", "index": 0 }]] },
+    "Format Research": { "main": [[{ "node": "Save Research", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "sales-agent" }]
+}

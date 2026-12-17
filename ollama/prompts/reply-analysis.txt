@@ -1,0 +1,33 @@
+Classify this email reply to a B2B cold outreach.
+
+Reply text:
+{{reply_text}}
+
+Original context: {{original_context}}
+
+Classify into exactly ONE category:
+- positive: Shows interest, wants to learn more
+- negative: Explicitly not interested
+- interested: Asks questions, wants details
+- not_interested: Politely declines
+- more_info: Requests specific information
+- pricing_request: Asks about pricing/costs
+- meeting_request: Wants to schedule a call/meeting
+- out_of_office: Auto-reply, vacation, OOO
+- unsubscribe: Asks to be removed
+- bounce: Delivery failure notification
+- unknown: Cannot determine
+
+Rules:
+- Out-of-office is NOT interest
+- Automated replies are NOT meetings
+- "Not right now" is "not_interested", not "negative"
+- Only "meeting_request" if they explicitly mention meeting/call/chat
+
+Output format (JSON only):
+{
+  "classification": "category",
+  "sentiment": "positive/neutral/negative",
+  "has_meeting_intent": false,
+  "summary": "One sentence summary"
+}

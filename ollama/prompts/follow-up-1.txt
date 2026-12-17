@@ -1,0 +1,21 @@
+Write follow-up email #1 (sent 3 days after initial email).
+
+Context:
+- Original Subject: {{original_subject}}
+- Recipient: {{contact_name}} at {{company_name}}
+- Previous Email Summary: {{previous_summary}}
+- Our Service: {{service_offered}}
+
+Rules:
+1. Reference the previous email naturally ("I reached out a few days ago...")
+2. Add NEW value - a specific insight, case study reference, or relevant observation
+3. Under 100 words
+4. Use "Re: {{original_subject}}" as subject
+5. End with a simple question
+6. No guilt-tripping about not replying
+
+Output format (JSON only):
+{
+  "subject": "Re: Original subject",
+  "body": "Follow-up body"
+}

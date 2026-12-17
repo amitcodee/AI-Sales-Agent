@@ -1,0 +1,151 @@
+{
+  "name": "15 - CRM Synchronization",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 15 }]
+        }
+      },
+      "id": "schedule",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT we.id, we.workflow_name, we.status, we.items_processed, we.error_message, we.started_at, we.completed_at, we.duration_ms FROM workflow_executions we WHERE we.synced_to_crm IS NULL OR we.synced_to_crm = false ORDER BY we.completed_at DESC LIMIT 50",
+        "options": {}
+      },
+      "id": "get-unsynced-executions",
+      "name": "Get Unsynced Executions",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (!items.length || !items[0].json.id) {\n  return [{ json: { _skip: true, message: 'No unsynced executions' } }];\n}\nreturn items;"
+      },
+      "id": "check-has-data",
+      "name": "Check Has Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "not-skip",
+              "leftValue": "={{ $json._skip }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "notEqual" }
+            }
+          ]
+        }
+      },
+      "id": "filter-skip",
+      "name": "Filter Skip",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT l.id, l.company_name, l.status, l.qualification_score, l.updated_at, (SELECT COUNT(*) FROM contacts c WHERE c.lead_id = l.id AND c.status = 'verified') AS verified_contacts, (SELECT COUNT(*) FROM email_messages em JOIN email_campaigns ec ON em.campaign_id = ec.id WHERE ec.lead_id = l.id AND em.status = 'sent') AS emails_sent, (SELECT COUNT(*) FROM replies r JOIN contacts c2 ON r.contact_id = c2.id WHERE c2.lead_id = l.id) AS total_replies, (SELECT COUNT(*) FROM meetings m WHERE m.lead_id = l.id) AS meetings_count FROM leads l WHERE l.updated_at >= NOW() - INTERVAL '15 minutes' LIMIT 100",
+        "options": {}
+      },
+      "id": "get-updated-leads",
+      "name": "Get Recently Updated Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1100, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const execItems = $node['Get Unsynced Executions'].json ? [$node['Get Unsynced Executions'].json] : [];\nconst leadItems = $input.all();\n\n// Build summary payload for backend sync\nconst executionSummary = execItems.filter(e => e.id).map(e => ({\n  id: e.id,\n  workflow_name: e.workflow_name,\n  status: e.status,\n  items_processed: e.items_processed,\n  completed_at: e.completed_at\n}));\n\nconst leadUpdates = leadItems.filter(i => i.json.id).map(i => ({\n  id: i.json.id,\n  company_name: i.json.company_name,\n  status: i.json.status,\n  qualification_score: i.json.qualification_score,\n  verified_contacts: i.json.verified_contacts,\n  emails_sent: i.json.emails_sent,\n  total_replies: i.json.total_replies,\n  meetings_count: i.json.meetings_count\n}));\n\nreturn [{ json: {\n  sync_timestamp: new Date().toISOString(),\n  execution_count: executionSummary.length,\n  lead_update_count: leadUpdates.length,\n  executions: executionSummary,\n  lead_updates: leadUpdates\n} }];"
+      },
+      "id": "build-sync-payload",
+      "name": "Build Sync Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/crm-sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "sync-to-backend",
+      "name": "Sync to Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE workflow_executions SET synced_to_crm = true, updated_at = NOW() WHERE synced_to_crm IS NULL OR synced_to_crm = false",
+        "options": {}
+      },
+      "id": "mark-synced",
+      "name": "Mark Executions Synced",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1760, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('15_crm_synchronization', 'completed', {{$node['Build Sync Payload'].json.lead_update_count}}, NOW())",
+        "options": {}
+      },
+      "id": "log",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1980, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": { "main": [[{ "node": "Get Unsynced Executions", "type": "main", "index": 0 }]] },
+    "Get Unsynced Executions": { "main": [[{ "node": "Check Has Data", "type": "main", "index": 0 }]] },
+    "Check Has Data": { "main": [[{ "node": "Filter Skip", "type": "main", "index": 0 }]] },
+    "Filter Skip": { "main": [[{ "node": "Get Recently Updated Leads", "type": "main", "index": 0 }]] },
+    "Get Recently Updated Leads": { "main": [[{ "node": "Build Sync Payload", "type": "main", "index": 0 }]] },
+    "Build Sync Payload": { "main": [[{ "node": "Sync to Backend", "type": "main", "index": 0 }]] },
+    "Sync to Backend": { "main": [[{ "node": "Mark Executions Synced", "type": "main", "index": 0 }]] },
+    "Mark Executions Synced": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "sales-agent" }],
+  "pinData": {}
+}

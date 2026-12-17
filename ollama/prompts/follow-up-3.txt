@@ -1,0 +1,19 @@
+Write final follow-up email #3 (sent 14 days after initial email).
+
+Context:
+- Original Subject: {{original_subject}}
+- Recipient: {{contact_name}} at {{company_name}}
+- Our Service: {{service_offered}}
+
+Rules:
+1. Breakup email style - this is the last follow-up
+2. Under 60 words
+3. Give them an easy out: "If the timing isn't right, no worries at all"
+4. Leave the door open for future
+5. Use "Re: {{original_subject}}" as subject
+
+Output format (JSON only):
+{
+  "subject": "Re: Original subject",
+  "body": "Final follow-up body"
+}

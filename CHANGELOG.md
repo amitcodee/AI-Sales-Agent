@@ -1,0 +1,91 @@
+# CHANGELOG - AI Sales Agent
+
+## 2026-12-17 - Initial Build (Session 1)
+
+### Phase 1 - Project Audit
+- Inspected dev environment: Node 22, npm 10, git 2.45
+- Identified: no Docker, no PostgreSQL, no Ollama locally
+
+### Phase 2 - Project Foundation
+- Git repo initialized with .gitignore
+- Created .env.example with 35+ configuration variables
+- Docker Compose with PostgreSQL, Backend, Dashboard services
+- Created PROJECT_STATUS.md, TASKS.md, CHANGELOG.md, DECISIONS.md, BLOCKERS.md, TEST_REPORT.md
+
+### Phase 3 - Database
+- PostgreSQL schema: 17 tables (users, leads, contacts, research, research_evidence, email_campaigns, email_messages, follow_up_schedules, replies, meetings, notifications, email_suppressions, workflow_executions, activity_logs, settings, integrations, email_send_log)
+- UUID primary keys, foreign keys, indexes, unique constraints
+- Updated_at triggers on 9 tables
+- Default settings with follow-up intervals, rate limits, notification preferences
+- Seed data with admin user and 3 test leads
+- Migration system (schema_migrations table)
+- db-init.js utility for one-command database setup
+
+### Phase 4 - Backend (Express.js API)
+- 16 route modules: auth, leads, contacts, research, campaigns, messages, replies, meetings, followups, verifications, analytics, settings, notifications, integrations, activity, webhooks
+- 5 services: Ollama AI, email verifier, SMTP sender, IMAP reader, web scraper
+- Notification service with dual-email support
+- JWT authentication with bcrypt password hashing
+- Webhook authentication for n8n integration
+- Security: Helmet, CORS, rate limiting, parameterized SQL queries
+- Health endpoint returning system status
+- Backend starts successfully (verified)
+
+### Phase 5 - Frontend (React Dashboard)
+- 13 pages: Dashboard, Leads, Contacts, Research, Campaigns, Approval, Follow-ups, Replies, Meetings, Analytics, Activity, Workflows, Settings
+- Responsive layout with sidebar navigation
+- Dark mode toggle
+- Stats cards, bar charts, pie charts, line charts (Recharts)
+- Search, filters, pagination on data tables
+- Login page with JWT authentication
+- Settings page with integration testing (SMTP, IMAP, Ollama)
+- Dashboard builds successfully (verified, 777KB bundle)
+
+### Phase 6 - Local AI
+- 7 prompt templates: cold-email, follow-up-1/2/3, reply-analysis, meeting-detection, research-summary
+- 2 Ollama modelfiles: sales-email, research-summary
+- OllamaService with 5 AI methods
+
+### Phases 7-12 - Business Logic
+- Lead discovery engine with web scraping, robots.txt respect
+- Email discovery from contact/about pages
+- 7-step email verification (syntax, domain, MX, disposable, role-based, free provider, confidence)
+- Campaign approval workflow (manual by default, auto-send configurable)
+- Follow-up scheduling with suppression rules
+- IMAP reply detection with campaign matching
+- Reply classification (11 categories) via AI
+- Meeting detection and extraction via AI
+- Dual-email admin notifications
+
+### Phase 13 - n8n Workflows
+- 17 importable workflow JSON files, all validated
+- Workflows: Lead Discovery, Qualification, Business Research, Email Discovery, Verification, AI Email Generation, Approval, SMTP Sending, Follow-up Scheduler, IMAP Reply Detection, Reply Classification, Meeting Detection, Meeting Confirmation, Admin Notifications, CRM Sync, Error Monitoring, Daily Report
+- WORKFLOW_SETUP.md with credential and import instructions
+
+### Phase 15 - Security
+- Helmet security headers
+- CORS restricted to configured origins
+- API rate limiting (100 req/15min)
+- JWT token authentication
+- bcrypt password hashing (12 rounds)
+- Webhook secret authentication
+- Parameterized SQL (no SQL injection)
+- Input validation with validator.js
+- Email suppression list enforcement
+- Duplicate send prevention
+
+### Phase 16 - Deployment
+- Docker Compose for production
+- Backend Dockerfile (Node 22 Alpine)
+- Dashboard Dockerfile (multi-stage build with nginx)
+- Nginx config with API proxy and SPA routing
+- Backup script with 30-day rotation
+
+### Statistics
+- Total files created: 106
+- Backend routes: 16 modules
+- Frontend pages: 13
+- Database tables: 17
+- n8n workflows: 17
+- AI prompt templates: 7
+- Scripts: 3

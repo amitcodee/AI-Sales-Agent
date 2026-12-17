@@ -1,0 +1,68 @@
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../../../.env') });
+
+const config = {
+  nodeEnv: process.env.NODE_ENV || 'development',
+  api: {
+    port: parseInt(process.env.API_PORT, 10) || 3001,
+    host: process.env.API_HOST || '0.0.0.0',
+  },
+  db: {
+    host: process.env.POSTGRES_HOST || 'localhost',
+    port: parseInt(process.env.POSTGRES_PORT, 10) || 5432,
+    database: process.env.POSTGRES_DB || 'ai_sales_agent',
+    user: process.env.POSTGRES_USER || 'sales_agent',
+    password: process.env.POSTGRES_PASSWORD || '',
+  },
+  jwt: {
+    secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-me',
+    expiresIn: process.env.JWT_EXPIRES_IN || '24h',
+  },
+  bcrypt: {
+    rounds: parseInt(process.env.BCRYPT_ROUNDS, 10) || 12,
+  },
+  ollama: {
+    baseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    model: process.env.OLLAMA_MODEL || 'mistral',
+    timeout: parseInt(process.env.OLLAMA_TIMEOUT, 10) || 120000,
+  },
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: parseInt(process.env.SMTP_PORT, 10) || 587,
+    secure: process.env.SMTP_SECURE === 'true',
+    user: process.env.SMTP_USER || '',
+    password: process.env.SMTP_PASSWORD || '',
+    fromName: process.env.SMTP_FROM_NAME || '',
+    fromEmail: process.env.SMTP_FROM_EMAIL || '',
+  },
+  imap: {
+    host: process.env.IMAP_HOST || '',
+    port: parseInt(process.env.IMAP_PORT, 10) || 993,
+    secure: process.env.IMAP_SECURE !== 'false',
+    user: process.env.IMAP_USER || '',
+    password: process.env.IMAP_PASSWORD || '',
+    mailbox: process.env.IMAP_MAILBOX || 'INBOX',
+    pollInterval: parseInt(process.env.IMAP_POLL_INTERVAL, 10) || 60,
+  },
+  notifications: {
+    email1: process.env.NOTIFY_EMAIL_1 || '',
+    email2: process.env.NOTIFY_EMAIL_2 || '',
+  },
+  n8n: {
+    baseUrl: process.env.N8N_BASE_URL || 'https://n8n.sukeerat.com',
+    webhookSecret: process.env.N8N_WEBHOOK_SECRET || '',
+  },
+  rateLimit: {
+    dailyEmailLimit: parseInt(process.env.DAILY_EMAIL_LIMIT, 10) || 50,
+    perDomainHourlyLimit: parseInt(process.env.PER_DOMAIN_HOURLY_LIMIT, 10) || 5,
+    apiWindowMs: parseInt(process.env.API_RATE_LIMIT_WINDOW, 10) || 900000,
+    apiMax: parseInt(process.env.API_RATE_LIMIT_MAX, 10) || 100,
+  },
+  security: {
+    corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    sessionSecret: process.env.SESSION_SECRET || 'dev-session-secret',
+    encryptionKey: process.env.ENCRYPTION_KEY || '',
+  },
+};
+
+module.exports = config;

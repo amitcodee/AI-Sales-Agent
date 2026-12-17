@@ -1,0 +1,27 @@
+Analyze this business and provide a structured assessment.
+
+Business: {{company_name}}
+Website: {{website}}
+Industry: {{industry}}
+Website Content:
+{{website_content}}
+
+Rules:
+1. Only report issues you can CONFIRM from the data
+2. Never fabricate problems or opportunities
+3. Distinguish between confirmed facts and inferences
+4. Be specific - reference actual page content when possible
+5. Focus on actionable insights for B2B outreach
+
+Output format (JSON only):
+{
+  "summary": "2-3 sentence business overview",
+  "services_offered": ["their services"],
+  "pain_points": ["confirmed business pain points"],
+  "opportunities": ["specific opportunities we could help with"],
+  "tech_stack": ["detected technologies"],
+  "website_issues": ["confirmed website problems"],
+  "seo_issues": ["potential SEO problems"],
+  "mobile_issues": ["mobile usability concerns"],
+  "missing_features": ["features their website lacks"]
+}

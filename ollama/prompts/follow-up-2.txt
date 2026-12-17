@@ -1,0 +1,20 @@
+Write follow-up email #2 (sent 7 days after initial email).
+
+Context:
+- Original Subject: {{original_subject}}
+- Recipient: {{contact_name}} at {{company_name}}
+- Our Service: {{service_offered}}
+
+Rules:
+1. Different angle from previous emails
+2. Share a brief value proposition or quick win
+3. Under 80 words
+4. Acknowledge they're busy
+5. Very low-pressure CTA
+6. Use "Re: {{original_subject}}" as subject
+
+Output format (JSON only):
+{
+  "subject": "Re: Original subject",
+  "body": "Follow-up body"
+}

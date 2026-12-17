@@ -1,0 +1,67 @@
+{
+  "name": "14 - Admin Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "notify-admin",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "notify-admin"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json.body;\nconst type = data.type;\nconst payload = data.payload || {};\n\nlet subject = '';\nlet body = '';\n\nswitch(type) {\n  case 'positive_reply':\n    subject = `Positive Reply: ${payload.company_name || payload.from_email}`;\n    body = `A positive reply was received!\\n\\nFrom: ${payload.from_email}\\nCompany: ${payload.company_name}\\nReply: ${(payload.body_text || '').substring(0, 500)}`;\n    break;\n  case 'meeting_request':\n    subject = `Meeting Request: ${payload.contact_name || payload.company_name}`;\n    body = `A meeting has been requested!\\n\\nContact: ${payload.contact_name}\\nEmail: ${payload.contact_email}\\nCompany: ${payload.company_name}\\nDetails: ${payload.notes || 'See CRM'}`;\n    break;\n  case 'meeting_confirmed':\n    subject = `Meeting Confirmed: ${payload.contact_name}`;\n    body = `Meeting confirmed!\\n\\nContact: ${payload.contact_name}\\nDate: ${payload.confirmed_date}\\nLink: ${payload.meeting_link || 'TBD'}`;\n    break;\n  case 'email_bounced':\n    subject = `Email Bounced: ${payload.to_email}`;\n    body = `An email bounced.\\n\\nTo: ${payload.to_email}\\nError: ${payload.error || 'Unknown'}`;\n    break;\n  case 'workflow_failure':\n    subject = `Workflow Error: ${payload.workflow_name}`;\n    body = `A workflow failed.\\n\\nWorkflow: ${payload.workflow_name}\\nError: ${payload.error_message || 'Unknown'}`;\n    break;\n  default:\n    subject = `Sales Agent Alert: ${type}`;\n    body = JSON.stringify(payload, null, 2);\n}\n\nreturn [{ json: { subject: `[Sales Agent] ${subject}`, body, type } }];"
+      },
+      "id": "format",
+      "name": "Format Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env.SMTP_FROM_EMAIL || 'notifications@salesagent.local'}}",
+        "toEmail": "={{$env.NOTIFY_EMAIL_1}},={{$env.NOTIFY_EMAIL_2}}",
+        "subject": "={{$json.subject}}",
+        "text": "={{$json.body}}",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "Send Notification Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [660, 300],
+      "credentials": {
+        "smtp": { "id": "SMTP_CREDENTIAL_ID", "name": "Sales Agent SMTP" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notifications (type, title, body, notified_emails, delivery_status, sent_at) VALUES ('{{$node.Format Notification.json.type}}', '{{$json.subject}}', '{{$json.body}}', ARRAY['{{$env.NOTIFY_EMAIL_1}}', '{{$env.NOTIFY_EMAIL_2}}'], 'sent', NOW())",
+        "options": {}
+      },
+      "id": "log",
+      "name": "Log Notification",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [880, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Format Notification", "type": "main", "index": 0 }]] },
+    "Format Notification": { "main": [[{ "node": "Send Notification Email", "type": "main", "index": 0 }]] },
+    "Send Notification Email": { "main": [[{ "node": "Log Notification", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "sales-agent" }]
+}

@@ -1,0 +1,65 @@
+{
+  "name": "08 - SMTP Email Sending",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "send-email",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "send-email"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT em.*, c.email AS to_email_verified, ec.lead_id FROM email_messages em JOIN contacts c ON em.contact_id = c.id JOIN email_campaigns ec ON em.campaign_id = ec.id WHERE em.id = '{{$json.body.message_id}}' AND em.status IN ('approved', 'queued') LIMIT 1",
+        "options": {}
+      },
+      "id": "get-message",
+      "name": "Get Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $input.first().json;\nif (!msg || !msg.id) {\n  throw new Error('Message not found or not in sendable state');\n}\n\n// Check suppression\nconst suppressed = await this.helpers.httpRequest({\n  method: 'POST',\n  url: ($env.API_BASE_URL || 'http://localhost:3001') + '/api/webhooks/send-email',\n  headers: { 'X-Webhook-Secret': $env.WEBHOOK_SECRET, 'Content-Type': 'application/json' },\n  body: JSON.stringify({ message_id: msg.id }),\n  timeout: 30000\n});\n\nreturn [{ json: suppressed }];"
+      },
+      "id": "send-via-api",
+      "name": "Send via Backend API",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('08_smtp_sending', 'completed', 1, NOW())",
+        "options": {}
+      },
+      "id": "log",
+      "name": "Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [880, 300],
+      "credentials": {
+        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Get Message", "type": "main", "index": 0 }]] },
+    "Get Message": { "main": [[{ "node": "Send via Backend API", "type": "main", "index": 0 }]] },
+    "Send via Backend API": { "main": [[{ "node": "Log", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "sales-agent" }]
+}
