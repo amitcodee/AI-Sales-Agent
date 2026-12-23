@@ -1,160 +1,74 @@
 {
   "name": "13 - Meeting Confirmation",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "meeting-confirmation",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "meeting-confirmation"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-meeting-confirmation"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT m.*, c.full_name AS contact_name, c.email AS contact_email, l.company_name FROM meetings m JOIN contacts c ON m.contact_id = c.id JOIN leads l ON m.lead_id = l.id WHERE m.id = '{{$json.body.meeting_id}}' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-meeting",
-      "name": "Get Meeting",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const meeting = $input.first().json;\nconst body = $node.Webhook.json.body;\n\nif (!meeting || !meeting.id) {\n  throw new Error('Meeting not found: ' + body.meeting_id);\n}\n\nconst newStatus = body.status || meeting.status;\nconst confirmedDate = body.confirmed_date || meeting.proposed_date;\nconst meetingLink = body.meeting_link || meeting.meeting_link || null;\nconst notes = body.notes || meeting.notes || '';\n\nreturn [{ json: {\n  meeting_id: meeting.id,\n  contact_id: meeting.contact_id,\n  lead_id: meeting.lead_id,\n  contact_name: meeting.contact_name,\n  contact_email: meeting.contact_email,\n  company_name: meeting.company_name,\n  previous_status: meeting.status,\n  new_status: newStatus,\n  confirmed_date: confirmedDate,\n  meeting_link: meetingLink,\n  meeting_type: meeting.meeting_type,\n  duration_minutes: meeting.duration_minutes,\n  notes: notes\n} }];"
-      },
-      "id": "prepare-update",
-      "name": "Prepare Status Update",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE meetings SET status = '{{$json.new_status}}', confirmed_date = '{{$json.confirmed_date}}', meeting_link = '{{$json.meeting_link}}', notes = '{{$json.notes}}', updated_at = NOW() WHERE id = '{{$json.meeting_id}}'",
-        "options": {}
-      },
-      "id": "update-meeting",
-      "name": "Update Meeting Status",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [880, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": false },
-          "conditions": [
-            {
-              "id": "is-confirmed",
-              "leftValue": "={{ $json.new_status }}",
-              "rightValue": "confirmed",
-              "operator": { "type": "string", "operation": "equals" }
-            }
-          ]
-        }
-      },
-      "id": "filter-confirmed",
-      "name": "Only if Confirmed",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "fromEmail": "={{$env.SMTP_FROM_EMAIL || 'sales@salesagent.local'}}",
-        "toEmail": "={{$json.contact_email}}",
-        "subject": "Meeting Confirmed - {{$json.company_name}}",
-        "text": "Hi {{$json.contact_name}},\n\nThank you for confirming our meeting! Here are the details:\n\nDate: {{$json.confirmed_date}}\nDuration: {{$json.duration_minutes}} minutes\nType: {{$json.meeting_type}}\n{{$json.meeting_link ? 'Link: ' + $json.meeting_link : ''}}\n\n{{$json.notes ? 'Notes: ' + $json.notes : ''}}\n\nWe look forward to speaking with you!\n\nBest regards",
-        "options": {}
-      },
-      "id": "send-confirmation-email",
-      "name": "Send Confirmation Email",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [1320, 300],
-      "credentials": {
-        "smtp": { "id": "SMTP_CREDENTIAL_ID", "name": "Sales Agent SMTP" }
-      }
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/notify-admin",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/meeting-status",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ type: 'meeting_confirmed', payload: { contact_name: $json.contact_name, contact_email: $json.contact_email, company_name: $json.company_name, confirmed_date: $json.confirmed_date, meeting_link: $json.meeting_link, meeting_type: $json.meeting_type, notes: $json.notes } }) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "notify-admin",
-      "name": "Notify Admin",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1540, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE leads SET status = 'meeting_scheduled', updated_at = NOW() WHERE id = '{{$node['Prepare Status Update'].json.lead_id}}'",
-        "options": {}
-      },
-      "id": "update-lead-status",
-      "name": "Update Lead Status",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1760, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('13_meeting_confirmation', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1980, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Meeting", "type": "main", "index": 0 }]] },
-    "Get Meeting": { "main": [[{ "node": "Prepare Status Update", "type": "main", "index": 0 }]] },
-    "Prepare Status Update": { "main": [[{ "node": "Update Meeting Status", "type": "main", "index": 0 }]] },
-    "Update Meeting Status": { "main": [[{ "node": "Only if Confirmed", "type": "main", "index": 0 }]] },
-    "Only if Confirmed": { "main": [[{ "node": "Send Confirmation Email", "type": "main", "index": 0 }]] },
-    "Send Confirmation Email": { "main": [[{ "node": "Notify Admin", "type": "main", "index": 0 }]] },
-    "Notify Admin": { "main": [[{ "node": "Update Lead Status", "type": "main", "index": 0 }]] },
-    "Update Lead Status": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

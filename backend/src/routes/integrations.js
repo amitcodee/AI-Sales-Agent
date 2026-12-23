@@ -7,6 +7,19 @@ const ollamaService = require('../services/ollama');
 
 const router = express.Router();
 
+const recordTest = async (name, type, result) => {
+  const values = [result.success, result.success ? 'success' : 'failed', result.error || null, type];
+  const updated = await db.query(
+    `UPDATE integrations SET is_active = $1, last_test_result = $2, last_error = $3, last_tested_at = NOW() WHERE type = $4`, values
+  );
+  if (updated.rowCount === 0) {
+    await db.query(
+      `INSERT INTO integrations (is_active, last_test_result, last_error, type, name, last_tested_at) VALUES ($1,$2,$3,$4,$5,NOW())`,
+      [...values, name]
+    );
+  }
+};
+
 // GET /api/integrations - List all integrations
 router.get('/', authenticate, async (req, res, next) => {
   try {
@@ -21,21 +34,7 @@ router.get('/', authenticate, async (req, res, next) => {
 router.post('/test/smtp', authenticate, requireRole('admin'), async (req, res, next) => {
   try {
     const result = await smtpService.testConnection();
-
-    await db.query(
-      `INSERT INTO integrations (name, type, is_active, last_tested_at, last_test_result, last_error)
-       VALUES ('SMTP', 'smtp', $1, NOW(), $2, $3)
-       ON CONFLICT ON CONSTRAINT integrations_pkey DO NOTHING`,
-      [result.success, result.success ? 'success' : 'failed', result.error || null]
-    ).catch(() => {
-      // If no PK conflict handling needed, update by type
-      return db.query(
-        `UPDATE integrations SET last_tested_at = NOW(), last_test_result = $1, last_error = $2, is_active = $3
-         WHERE type = 'smtp'`,
-        [result.success ? 'success' : 'failed', result.error || null, result.success]
-      );
-    });
-
+    await recordTest('SMTP', 'smtp', result);
     res.json(result);
   } catch (err) {
     next(err);
@@ -46,6 +45,7 @@ router.post('/test/smtp', authenticate, requireRole('admin'), async (req, res, n
 router.post('/test/imap', authenticate, requireRole('admin'), async (req, res, next) => {
   try {
     const result = await imapService.testConnection();
+    await recordTest('IMAP', 'imap', result);
     res.json(result);
   } catch (err) {
     next(err);
@@ -57,7 +57,9 @@ router.post('/test/ollama', authenticate, requireRole('admin'), async (req, res,
   try {
     const available = await ollamaService.isAvailable();
     if (!available) {
-      return res.json({ success: false, error: 'Ollama is not reachable' });
+      const result = { success: false, error: 'Ollama is not reachable' };
+      await recordTest('Ollama', 'ollama', result);
+      return res.json(result);
     }
 
     // Quick test generation
@@ -66,6 +68,7 @@ router.post('/test/ollama', authenticate, requireRole('admin'), async (req, res,
       temperature: 0,
     });
 
+    await recordTest('Ollama', 'ollama', { success: true });
     res.json({ success: true, model: result.model, response: result.text.trim() });
   } catch (err) {
     res.json({ success: false, error: err.message });

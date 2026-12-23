@@ -1,8 +1,9 @@
 import { useApi } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
 import { FileSearch, Globe, AlertTriangle, Lightbulb } from 'lucide-react';
 
 export default function Research() {
-  const { data, loading } = useApi('/research?limit=50');
+  const { data, loading, error, refetch } = useApi('/research?limit=50');
   const research = data?.research || [];
 
   return (
@@ -12,6 +13,7 @@ export default function Research() {
         <p className="text-sm text-gray-500">{research.length} research reports</p>
       </div>
 
+      <ErrorBanner error={error} onRetry={refetch} />
       {loading ? (
         <div className="text-center py-8 text-gray-400">Loading...</div>
       ) : research.length === 0 ? (

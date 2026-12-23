@@ -12,11 +12,6 @@ class NotificationService {
 
   async send(type, title, body, payload = {}, referenceType = null, referenceId = null) {
     const recipients = this.getRecipients();
-    if (recipients.length === 0) {
-      console.warn('No notification recipients configured');
-      return;
-    }
-
     // Check notification preferences
     try {
       const prefResult = await db.query(
@@ -40,6 +35,14 @@ class NotificationService {
     );
     const notifId = notifResult.rows[0].id;
 
+    if (recipients.length === 0) {
+      await db.query(
+        "UPDATE notifications SET delivery_status = 'skipped', error_message = 'No recipients configured' WHERE id = $1",
+        [notifId]
+      );
+      return { success: false, error: 'No recipients configured' };
+    }
+
     // Send email notification
     const result = await smtpService.sendNotification(recipients, title, body);
 
@@ -60,6 +63,42 @@ class NotificationService {
       `A new lead has been discovered.\n\nCompany: ${lead.company_name}\nWebsite: ${lead.website || 'N/A'}\nIndustry: ${lead.industry || 'N/A'}\nSource: ${lead.source}`,
       { lead_id: lead.id, company_name: lead.company_name },
       'lead', lead.id
+    );
+  }
+
+  async notifyQualifiedLead(lead, reasons) {
+    return this.send(
+      'qualified_lead',
+      `Qualified Lead: ${lead.company_name}`,
+      `Score: ${lead.qualification_score}\nWebsite: ${lead.website || 'N/A'}\n\n${reasons.join('\n')}`,
+      { lead_id: lead.id }, 'lead', lead.id
+    );
+  }
+
+  async notifyBounce(message, reason) {
+    return this.send(
+      'email_bounced',
+      `Email Bounced: ${message.to_email}`,
+      `The email "${message.subject}" to ${message.to_email} bounced.\nThe address will not be emailed again.\n\nReason: ${reason}`,
+      { message_id: message.id }, 'message', message.id
+    );
+  }
+
+  async notifyMeetingCancelled(meeting) {
+    return this.send(
+      'meeting_cancelled',
+      `Meeting Cancelled: ${meeting.company_name || meeting.contact_name}`,
+      `The meeting with ${meeting.contact_name} (${meeting.contact_email}) was cancelled.`,
+      { meeting_id: meeting.id }, 'meeting', meeting.id
+    );
+  }
+
+  async notifyDailyReport(stats) {
+    return this.send(
+      'daily_report',
+      'Daily Report',
+      `Last 24 hours\n- New leads: ${stats.new_leads}\n- Emails sent: ${stats.emails_sent}\n- Replies: ${stats.replies} (${stats.positive_replies} positive)\n- Meetings: ${stats.meetings}\n\nNow\n- Awaiting approval: ${stats.awaiting_approval}\n- Follow-ups scheduled: ${stats.pending_followups}\n- Total leads: ${stats.total_leads}`,
+      stats
     );
   }
 

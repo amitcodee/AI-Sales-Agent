@@ -1,141 +1,74 @@
 {
   "name": "11 - Reply Classification",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "classify-reply",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "classify-reply"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-classify-reply"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT r.*, c.full_name AS contact_name, c.email AS contact_email, l.company_name FROM replies r JOIN contacts c ON r.contact_id = c.id JOIN leads l ON c.lead_id = l.id WHERE r.id = '{{$json.body.reply_id}}' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-reply",
-      "name": "Get Reply",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "url": "={{$env.OLLAMA_BASE_URL || 'http://localhost:11434'}}/api/generate",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({\n  model: $env.OLLAMA_MODEL || 'mistral',\n  prompt: 'Classify this email reply from ' + $json.contact_name + ' at ' + $json.company_name + '.\\n\\nReply body:\\n' + ($json.body_text || '').substring(0, 2000) + '\\n\\nClassify the reply and respond with ONLY valid JSON in this exact format:\\n{\"sentiment\": \"positive|neutral|negative\", \"intent\": \"interested|not_interested|meeting_request|question|unsubscribe|out_of_office|other\", \"meeting_intent\": true|false, \"urgency\": \"high|medium|low\", \"summary\": \"one sentence summary\", \"suggested_action\": \"reply|schedule_meeting|remove_from_list|no_action|forward_to_human\"}',\n  system: 'You are an expert sales email analyst. Analyze tone and intent carefully. Output only the JSON object, no markdown, no explanation.',\n  stream: false,\n  options: { temperature: 0.2 }\n}) }}",
-        "options": { "timeout": 90000 }
-      },
-      "id": "classify-ollama",
-      "name": "Classify with Ollama",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "jsCode": "const response = $input.first().json;\nconst replyData = $node['Get Reply'].json;\n\nlet classification;\ntry {\n  classification = JSON.parse(response.response);\n} catch (e1) {\n  // Try extracting JSON from within the response text\n  try {\n    const match = (response.response || '').match(/\\{[\\s\\S]*\\}/);\n    if (!match) throw new Error('No JSON found');\n    classification = JSON.parse(match[0]);\n  } catch (e2) {\n    // Fallback defaults\n    classification = {\n      sentiment: 'neutral',\n      intent: 'other',\n      meeting_intent: false,\n      urgency: 'low',\n      summary: 'Could not classify reply automatically',\n      suggested_action: 'forward_to_human'\n    };\n  }\n}\n\nreturn [{ json: {\n  reply_id: replyData.id,\n  contact_id: replyData.contact_id,\n  lead_id: $node['Get Reply'].json.lead_id,\n  company_name: replyData.company_name,\n  contact_email: replyData.contact_email,\n  sentiment: classification.sentiment || 'neutral',\n  intent: classification.intent || 'other',\n  meeting_intent: classification.meeting_intent === true,\n  urgency: classification.urgency || 'low',\n  summary: classification.summary || '',\n  suggested_action: classification.suggested_action || 'no_action',\n  ai_model_used: response.model || 'unknown',\n  raw_body: replyData.body_text\n} }];"
-      },
-      "id": "parse-classification",
-      "name": "Parse Classification",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE replies SET sentiment = '{{$json.sentiment}}', intent = '{{$json.intent}}', meeting_intent = {{$json.meeting_intent}}, ai_classification = '{{JSON.stringify($json)}}', classified_at = NOW(), updated_at = NOW() WHERE id = '{{$json.reply_id}}'",
-        "options": {}
-      },
-      "id": "update-reply",
-      "name": "Update Reply Classification",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1100, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": false },
-          "conditions": [
-            {
-              "id": "is-positive",
-              "leftValue": "={{ $json.sentiment }}",
-              "rightValue": "positive",
-              "operator": { "type": "string", "operation": "equals" }
-            }
-          ]
-        }
-      },
-      "id": "filter-positive",
-      "name": "Filter Positive Replies",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/notify-admin",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/classify-reply",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ type: 'positive_reply', payload: { reply_id: $json.reply_id, from_email: $json.contact_email, company_name: $json.company_name, body_text: $json.raw_body, summary: $json.summary, suggested_action: $json.suggested_action } }) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "notify-positive",
-      "name": "Notify Admin of Positive Reply",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1540, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('11_reply_classification', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1760, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Reply", "type": "main", "index": 0 }]] },
-    "Get Reply": { "main": [[{ "node": "Classify with Ollama", "type": "main", "index": 0 }]] },
-    "Classify with Ollama": { "main": [[{ "node": "Parse Classification", "type": "main", "index": 0 }]] },
-    "Parse Classification": { "main": [[{ "node": "Update Reply Classification", "type": "main", "index": 0 }]] },
-    "Update Reply Classification": { "main": [[{ "node": "Filter Positive Replies", "type": "main", "index": 0 }]] },
-    "Filter Positive Replies": { "main": [[{ "node": "Notify Admin of Positive Reply", "type": "main", "index": 0 }]] },
-    "Notify Admin of Positive Reply": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

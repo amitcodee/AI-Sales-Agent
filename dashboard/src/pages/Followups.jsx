@@ -1,4 +1,7 @@
-import { useApi } from '../hooks/useApi';
+import { Link } from 'react-router-dom';
+import { useApi, useAction } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
+import { label } from '../utils/format';
 import api from '../utils/api';
 import { Clock, XCircle } from 'lucide-react';
 
@@ -9,27 +12,27 @@ const statusBadge = {
 };
 
 export default function Followups() {
-  const { data, loading, refetch } = useApi('/followups?limit=100');
+  const { run } = useAction();
+  const { data, loading, error, refetch } = useApi('/followups?limit=100');
   const followups = data?.followups || [];
 
   const handleCancel = async (id) => {
-    try {
-      await api.put(`/followups/${id}/cancel`, { reason: 'manual_cancel' });
-      refetch();
-    } catch (err) {
-      alert(err.message);
-    }
+    await run(id, () => api.put(`/followups/${id}/cancel`, { reason: 'manual_cancel' }), 'Follow-up cancelled');
+    refetch();
   };
 
   const scheduled = followups.filter(f => f.status === 'scheduled');
+  const waiting = followups.filter(f => ['generating', 'ready'].includes(f.status));
   const completed = followups.filter(f => ['sent', 'cancelled', 'skipped', 'failed'].includes(f.status));
 
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-2xl font-bold">Follow-ups</h2>
-        <p className="text-sm text-gray-500">{scheduled.length} scheduled, {completed.length} completed</p>
+        <p className="text-sm text-gray-500">{scheduled.length} scheduled, {completed.length} finished</p>
       </div>
+      <ErrorBanner error={error} onRetry={refetch} />
+      {waiting.length > 0 && <Link to="/approval" className="card p-4 block text-sm text-primary-600">{waiting.length} drafted and awaiting approval or sending</Link>}
 
       {loading ? (
         <div className="text-center py-8 text-gray-400">Loading...</div>
@@ -50,10 +53,10 @@ export default function Followups() {
                       <Clock size={18} className="text-blue-500" />
                       <div>
                         <p className="font-medium text-sm">{f.contact_name || f.contact_email} - {f.company_name}</p>
-                        <p className="text-xs text-gray-500">{f.email_type} - Scheduled: {new Date(f.scheduled_date).toLocaleString()}</p>
+                        <p className="text-xs text-gray-500">{label(f.email_type)}, scheduled for {new Date(f.scheduled_date).toLocaleString()}</p>
                       </div>
                     </div>
-                    <button onClick={() => handleCancel(f.id)} className="text-red-500 hover:text-red-700 p-1" title="Cancel">
+                    <button onClick={() => handleCancel(f.id)} className="text-red-500 hover:text-red-700 p-1" title="Cancel follow-up">
                       <XCircle size={18} />
                     </button>
                   </div>
@@ -79,8 +82,8 @@ export default function Followups() {
                     {completed.map(f => (
                       <tr key={f.id}>
                         <td className="px-4 py-3">{f.contact_name || f.contact_email}</td>
-                        <td className="px-4 py-3">{f.email_type}</td>
-                        <td className="px-4 py-3"><span className={`badge ${statusBadge[f.status]}`}>{f.status}</span></td>
+                        <td className="px-4 py-3">{label(f.email_type)}</td>
+                        <td className="px-4 py-3"><span className={`badge ${statusBadge[f.status]}`}>{label(f.status)}</span></td>
                         <td className="px-4 py-3 text-gray-400 text-xs">{new Date(f.scheduled_date).toLocaleString()}</td>
                       </tr>
                     ))}

@@ -1,5 +1,15 @@
 {
   "name": "16 - Error Monitoring",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {},
@@ -7,83 +17,52 @@
       "name": "On Workflow Error",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
-      "position": [220, 300]
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
-        "jsCode": "const errorData = $input.first().json;\n\n// n8n error trigger provides: execution.id, execution.url, workflow.id, workflow.name, error.message, error.stack\nconst workflowName = errorData.workflow?.name || 'Unknown Workflow';\nconst workflowId = errorData.workflow?.id || null;\nconst executionId = errorData.execution?.id || null;\nconst executionUrl = errorData.execution?.url || null;\nconst errorMessage = errorData.error?.message || 'No error message provided';\nconst errorStack = errorData.error?.stack || null;\nconst timestamp = new Date().toISOString();\n\n// Determine severity based on workflow name\nlet severity = 'medium';\nconst criticalWorkflows = ['08-smtp', '10-imap', '06-ai-email', '02-lead-qual'];\nif (criticalWorkflows.some(w => (workflowName || '').toLowerCase().includes(w.replace('-', ' ')))) {\n  severity = 'high';\n}\n\nconst subject = `[${severity.toUpperCase()}] Workflow Error: ${workflowName}`;\nconst body = `A workflow has failed in the AI Sales Agent system.\n\nWorkflow: ${workflowName}\nWorkflow ID: ${workflowId || 'N/A'}\nExecution ID: ${executionId || 'N/A'}\nSeverity: ${severity}\nTimestamp: ${timestamp}\n\nError Message:\n${errorMessage}\n\n${executionUrl ? 'Execution URL: ' + executionUrl : ''}\n\n${errorStack ? 'Stack Trace (first 500 chars):\\n' + errorStack.substring(0, 500) : ''}\n\n---\nAI Sales Agent Error Monitor`;\n\nreturn [{ json: {\n  workflow_name: workflowName,\n  workflow_id: workflowId,\n  execution_id: executionId,\n  execution_url: executionUrl,\n  error_message: errorMessage,\n  severity,\n  subject,\n  body,\n  timestamp\n} }];"
-      },
-      "id": "format-error",
-      "name": "Format Error Details",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [440, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, error_message, completed_at) VALUES ('{{$json.workflow_name}}', 'failed', '{{$json.error_message.replace(/'/g, \"''\")}}', NOW()) ON CONFLICT DO NOTHING",
-        "options": {}
-      },
-      "id": "log-error-db",
-      "name": "Log Error to DB",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [660, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      },
-      "continueOnFail": true
-    },
-    {
-      "parameters": {
-        "fromEmail": "={{$env.SMTP_FROM_EMAIL || 'errors@salesagent.local'}}",
-        "toEmail": "={{$env.NOTIFY_EMAIL_1}},={{$env.NOTIFY_EMAIL_2}}",
-        "subject": "={{$json.subject}}",
-        "text": "={{$json.body}}",
-        "options": {}
-      },
-      "id": "send-error-email",
-      "name": "Send Error Email",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [880, 300],
-      "credentials": {
-        "smtp": { "id": "SMTP_CREDENTIAL_ID", "name": "Sales Agent SMTP" }
-      },
-      "continueOnFail": true
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/notify-admin",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/notify-admin",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.WEBHOOK_SECRET }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ type: 'workflow_failure', payload: { workflow_name: $json.workflow_name, workflow_id: $json.workflow_id, execution_id: $json.execution_id, execution_url: $json.execution_url, error_message: $json.error_message, severity: $json.severity, timestamp: $json.timestamp } }) }}",
-        "options": { "timeout": 15000 }
+        "jsonBody": "={{ JSON.stringify({ type: 'workflow_failure', payload: { workflow_name: $json.workflow?.name, error_message: $json.execution?.error?.message || $json.trigger?.error?.message, execution_url: $json.execution?.url } }) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "notify-backend",
-      "name": "Notify Backend",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 300],
-      "continueOnFail": true
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "On Workflow Error": { "main": [[{ "node": "Format Error Details", "type": "main", "index": 0 }]] },
-    "Format Error Details": { "main": [[{ "node": "Log Error to DB", "type": "main", "index": 0 }]] },
-    "Log Error to DB": { "main": [[{ "node": "Send Error Email", "type": "main", "index": 0 }]] },
-    "Send Error Email": { "main": [[{ "node": "Notify Backend", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

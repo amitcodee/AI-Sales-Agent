@@ -1,4 +1,5 @@
 import { useApi } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
 import StatsCards from '../components/StatsCards';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 
@@ -11,7 +12,7 @@ const statusLabels = {
 };
 
 export default function Dashboard() {
-  const { data: overview, loading: loadingOverview } = useApi('/analytics/overview');
+  const { data: overview, loading: loadingOverview, error, refetch } = useApi('/analytics/overview');
   const { data: pipeline } = useApi('/analytics/pipeline');
   const { data: daily } = useApi('/analytics/daily?days=14');
   const { data: activity } = useApi('/analytics/recent-activity');
@@ -39,6 +40,7 @@ export default function Dashboard() {
         <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Sales pipeline overview</p>
       </div>
 
+      <ErrorBanner error={error} onRetry={refetch} />
       <StatsCards stats={overview?.stats} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
+const pipeline = require('../services/pipeline');
 
 const router = express.Router();
 
@@ -81,7 +82,7 @@ router.post('/', authenticate, async (req, res, next) => {
         location, notes, status, detection_evidence)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
       [reply_id, contact_id, lead_id, campaign_id, contact_name, contact_email,
-       company_name, proposed_dates || [], confirmed_date, time_zone, meeting_type,
+       company_name, JSON.stringify(proposed_dates || []), confirmed_date, time_zone, meeting_type,
        meeting_link, location, notes, status || 'detected', detection_evidence]
     );
 
@@ -106,34 +107,7 @@ router.put('/:id', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid meeting ID' });
     }
 
-    const fields = ['confirmed_date', 'time_zone', 'meeting_type', 'meeting_link',
-                     'location', 'notes', 'status', 'calendar_event_id'];
-    const updates = [];
-    const values = [];
-    let idx = 1;
-
-    for (const field of fields) {
-      if (req.body[field] !== undefined) {
-        updates.push(`${field} = $${idx++}`);
-        values.push(req.body[field]);
-      }
-    }
-
-    if (updates.length === 0) {
-      return res.status(400).json({ error: 'No fields to update' });
-    }
-
-    values.push(req.params.id);
-    const result = await db.query(
-      `UPDATE meetings SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
-      values
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Meeting not found' });
-    }
-
-    res.json({ meeting: result.rows[0] });
+    res.json({ meeting: await pipeline.updateMeeting(req.params.id, req.body) });
   } catch (err) {
     next(err);
   }

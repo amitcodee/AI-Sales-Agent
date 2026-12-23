@@ -9,7 +9,7 @@ const errorHandler = require('./middleware/errorHandler');
 const app = express();
 
 // Trust proxy (behind nginx/reverse proxy)
-app.set('trust proxy', 1);
+app.set('trust proxy', config.security.trustProxyHops);
 
 // Security middleware
 app.use(helmet());
@@ -28,7 +28,8 @@ const limiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
 });
-app.use('/api/', limiter);
+// n8n calls arrive from one address and are authenticated by secret.
+app.use('/api/', (req, res, next) => (req.path.startsWith('/webhooks/') ? next() : limiter(req, res, next)));
 
 // Body parsing
 app.use(express.json({ limit: '10mb' }));
@@ -71,6 +72,7 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/integrations', require('./routes/integrations'));
 app.use('/api/activity', require('./routes/activity'));
+app.use('/api/pipeline', require('./routes/pipeline'));
 app.use('/api/webhooks', require('./routes/webhooks'));
 
 // 404 handler
@@ -81,18 +83,25 @@ app.use((_req, res) => {
 // Error handler
 app.use(errorHandler);
 
-// Start server
-const PORT = config.api.port;
-app.listen(PORT, config.api.host, async () => {
-  console.log(`AI Sales Agent API running on port ${PORT}`);
-  console.log(`Environment: ${config.nodeEnv}`);
-
-  const dbOk = await db.testConnection();
-  if (dbOk) {
-    await db.autoInit();
-  } else {
-    console.warn('WARNING: Database connection failed. API will run but database features unavailable.');
+// The database may come up after the API does, so keep trying.
+const initDatabase = async () => {
+  for (;;) {
+    try {
+      await db.autoInit();
+      console.log('Database ready');
+      return;
+    } catch (err) {
+      console.error('Database initialization failed, retrying in 10s:', err.message);
+      await new Promise((resolve) => setTimeout(resolve, 10000));
+    }
   }
-});
+};
+
+if (require.main === module) {
+  app.listen(config.api.port, config.api.host, () => {
+    console.log(`AI Sales Agent API running on port ${config.api.port} (${config.nodeEnv})`);
+    initDatabase();
+  });
+}
 
 module.exports = app;

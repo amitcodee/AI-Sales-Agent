@@ -1,127 +1,77 @@
 {
   "name": "01 - Lead Discovery",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "hours", "hoursInterval": 24 }]
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
         }
       },
-      "id": "trigger",
-      "name": "Daily Schedule",
+      "id": "schedule",
+      "name": "Daily",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 300]
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT value FROM settings WHERE key = 'lead_discovery_config'",
-        "options": {}
-      },
-      "id": "get-config",
-      "name": "Get Discovery Config",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "url": "https://www.google.com/search",
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            { "name": "q", "value": "={{$json.search_query || 'businesses needing website development'}}" },
-            { "name": "num", "value": "10" }
-          ]
-        },
-        "options": {
-          "timeout": 15000,
-          "response": { "response": { "fullResponse": true } }
-        }
-      },
-      "id": "search-web",
-      "name": "Search Public Sources",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [660, 300],
-      "notes": "Replace with actual search API or directory scraping. Google search may require API key."
-    },
-    {
-      "parameters": {
-        "jsCode": "// Extract business information from search results\n// This is a template - customize based on actual data source\nconst results = [];\nconst html = $input.first().json.body || '';\n\n// Parse search results (simplified)\n// In production, use specific directory APIs or structured sources\nconst items = $input.all();\n\nfor (const item of items) {\n  const data = item.json;\n  if (data.company_name && data.website) {\n    results.push({\n      company_name: data.company_name,\n      website: data.website,\n      industry: data.industry || null,\n      location_country: data.country || null,\n      location_city: data.city || null,\n      source: data.source || 'web_search',\n      source_url: data.source_url || null,\n      tags: data.tags || []\n    });\n  }\n}\n\nreturn results.length > 0 ? results.map(r => ({ json: r })) : [{ json: { _empty: true, message: 'No results found' } }];"
-      },
-      "id": "parse-results",
-      "name": "Parse Results",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": false },
-          "conditions": [
-            { "id": "has-data", "leftValue": "={{ $json._empty }}", "rightValue": true, "operator": { "type": "boolean", "operation": "notEqual" } }
-          ]
-        }
-      },
-      "id": "filter-empty",
-      "name": "Filter Empty",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/leads",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/discover",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.WEBHOOK_SECRET }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "save-lead",
-      "name": "Save to CRM",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at, duration_ms) VALUES ('01_lead_discovery', 'completed', {{$items.length}}, NOW(), 0)",
-        "options": {}
-      },
-      "id": "log-execution",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1540, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Daily Schedule": { "main": [[{ "node": "Get Discovery Config", "type": "main", "index": 0 }]] },
-    "Get Discovery Config": { "main": [[{ "node": "Search Public Sources", "type": "main", "index": 0 }]] },
-    "Search Public Sources": { "main": [[{ "node": "Parse Results", "type": "main", "index": 0 }]] },
-    "Parse Results": { "main": [[{ "node": "Filter Empty", "type": "main", "index": 0 }]] },
-    "Filter Empty": { "main": [[{ "node": "Save to CRM", "type": "main", "index": 0 }]] },
-    "Save to CRM": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Daily": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

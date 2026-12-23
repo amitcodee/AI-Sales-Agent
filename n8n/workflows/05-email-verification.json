@@ -1,137 +1,74 @@
 {
   "name": "05 - Email Verification",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "verify-emails",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "verify-emails"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-verify-emails"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT * FROM contacts WHERE lead_id = '{{$json.body.lead_id}}' AND status IN ('unverified', 'new') ORDER BY created_at ASC",
-        "options": {}
-      },
-      "id": "get-contacts",
-      "name": "Get Unverified Contacts",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const items = $input.all();\nif (!items.length || !items[0].json.id) {\n  return [{ json: { _empty: true, message: 'No unverified contacts found' } }];\n}\nreturn items;"
-      },
-      "id": "check-contacts",
-      "name": "Check Has Contacts",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "conditions": [
-            {
-              "id": "not-empty",
-              "leftValue": "={{ $json._empty }}",
-              "rightValue": true,
-              "operator": { "type": "boolean", "operation": "notEqual" }
-            }
-          ]
-        }
-      },
-      "id": "filter-empty",
-      "name": "Filter Empty",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/verify-email",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/verify-contacts",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ contact_id: $json.id, email: $json.email, lead_id: $json.lead_id }) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "verify-via-backend",
-      "name": "Verify via Backend",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 300],
-      "continueOnFail": true
-    },
-    {
-      "parameters": {
-        "jsCode": "const response = $input.first().json;\nconst contactId = $node['Get Unverified Contacts'].json?.id || response.contact_id;\n\n// Backend returns { valid: true/false, reason: '...', contact_id: '...' }\nconst isValid = response.valid === true || response.status === 'verified';\nconst newStatus = isValid ? 'verified' : 'invalid';\n\nreturn [{ json: {\n  contact_id: response.contact_id || contactId,\n  status: newStatus,\n  verification_reason: response.reason || (isValid ? 'passed' : 'failed'),\n  raw_response: response\n} }];"
-      },
-      "id": "parse-result",
-      "name": "Parse Verification Result",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE contacts SET status = '{{$json.status}}', updated_at = NOW() WHERE id = '{{$json.contact_id}}'",
-        "options": {}
-      },
-      "id": "update-contact",
-      "name": "Update Contact Status",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1540, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('05_email_verification', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1760, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Unverified Contacts", "type": "main", "index": 0 }]] },
-    "Get Unverified Contacts": { "main": [[{ "node": "Check Has Contacts", "type": "main", "index": 0 }]] },
-    "Check Has Contacts": { "main": [[{ "node": "Filter Empty", "type": "main", "index": 0 }]] },
-    "Filter Empty": { "main": [[{ "node": "Verify via Backend", "type": "main", "index": 0 }]] },
-    "Verify via Backend": { "main": [[{ "node": "Parse Verification Result", "type": "main", "index": 0 }]] },
-    "Parse Verification Result": { "main": [[{ "node": "Update Contact Status", "type": "main", "index": 0 }]] },
-    "Update Contact Status": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

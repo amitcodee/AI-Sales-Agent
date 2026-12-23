@@ -1,125 +1,74 @@
 {
   "name": "07 - Email Approval",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "approve-email",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "approve-email"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-approve-email"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT em.*, s.value AS auto_send_enabled FROM email_messages em LEFT JOIN settings s ON s.key = 'auto_send_enabled' WHERE em.id = '{{$json.body.message_id}}' AND em.status = 'draft' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-message",
-      "name": "Get Message and Settings",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const msg = $input.first().json;\n\nif (!msg || !msg.id) {\n  throw new Error('Message not found or not in draft state: ' + $node.Webhook.json.body.message_id);\n}\n\n// auto_send_enabled is stored as a string 'true'/'false' in settings table\nconst autoSend = msg.auto_send_enabled === 'true' || msg.auto_send_enabled === true;\n\nreturn [{ json: {\n  message_id: msg.id,\n  campaign_id: msg.campaign_id,\n  contact_id: msg.contact_id,\n  subject: msg.subject,\n  auto_send: autoSend,\n  new_status: autoSend ? 'approved' : 'pending_approval'\n} }];"
-      },
-      "id": "check-auto-send",
-      "name": "Check Auto Send Setting",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE email_messages SET status = '{{$json.new_status}}', updated_at = NOW() WHERE id = '{{$json.message_id}}'",
-        "options": {}
-      },
-      "id": "update-status",
-      "name": "Update Message Status",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [880, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "conditions": [
-            {
-              "id": "is-auto-approved",
-              "leftValue": "={{ $json.auto_send }}",
-              "rightValue": true,
-              "operator": { "type": "boolean", "operation": "equals" }
-            }
-          ]
-        }
-      },
-      "id": "route-approval",
-      "name": "Route by Approval Mode",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/send-email",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/approve-email",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ message_id: $json.message_id }) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "trigger-send",
-      "name": "Trigger Email Send",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('07_email_approval', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1540, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Message and Settings", "type": "main", "index": 0 }]] },
-    "Get Message and Settings": { "main": [[{ "node": "Check Auto Send Setting", "type": "main", "index": 0 }]] },
-    "Check Auto Send Setting": { "main": [[{ "node": "Update Message Status", "type": "main", "index": 0 }]] },
-    "Update Message Status": { "main": [[{ "node": "Route by Approval Mode", "type": "main", "index": 0 }]] },
-    "Route by Approval Mode": { "main": [[{ "node": "Trigger Email Send", "type": "main", "index": 0 }]] },
-    "Trigger Email Send": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

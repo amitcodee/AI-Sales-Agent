@@ -1,4 +1,7 @@
-import { useApi } from '../hooks/useApi';
+import { useState } from 'react';
+import { useApi, useAction } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
+import { label, safeUrl } from '../utils/format';
 import api from '../utils/api';
 import { CalendarDays, Video, MapPin, ExternalLink } from 'lucide-react';
 
@@ -8,16 +11,22 @@ const statusBadge = {
 };
 
 export default function Meetings() {
-  const { data, loading, refetch } = useApi('/meetings?limit=50');
+  const { busy, run } = useAction();
+  const [confirming, setConfirming] = useState(null);
+  const { data, loading, error, refetch } = useApi('/meetings?limit=50');
   const meetings = data?.meetings || [];
 
-  const handleStatusUpdate = async (id, status) => {
-    try {
-      await api.put(`/meetings/${id}`, { status });
-      refetch();
-    } catch (err) {
-      alert(err.message);
-    }
+  const update = async (id, changes, success) => {
+    if (await run(id, () => api.put(`/meetings/${id}`, changes), success)) setConfirming(null);
+    refetch();
+  };
+  const handleStatusUpdate = (id, status) => update(id, { status }, `Meeting ${status}`);
+
+  // datetime-local inputs hold local time without a zone
+  const startConfirming = (m) => {
+    const proposed = new Date(m.confirmed_date || m.proposed_dates?.[0] || NaN);
+    const local = Number.isNaN(proposed.getTime()) ? '' : new Date(proposed - proposed.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setConfirming({ id: m.id, date: local, link: m.meeting_link || '' });
   };
 
   return (
@@ -26,6 +35,7 @@ export default function Meetings() {
         <h2 className="text-2xl font-bold">Meetings</h2>
         <p className="text-sm text-gray-500">{meetings.length} meetings</p>
       </div>
+      <ErrorBanner error={error} onRetry={refetch} />
 
       {loading ? (
         <div className="text-center py-8 text-gray-400">Loading...</div>
@@ -59,7 +69,11 @@ export default function Meetings() {
                       </div>
                     )}
 
-                    {m.meeting_link && (
+                    {!m.confirmed_date && m.proposed_dates?.length > 0 && (
+                      <p className="mt-2 text-sm">Proposed: {m.proposed_dates.map(d => (Number.isNaN(Date.parse(d)) ? d : new Date(d).toLocaleString())).join(', ')}</p>
+                    )}
+
+                    {safeUrl(m.meeting_link) && (
                       <a href={m.meeting_link} target="_blank" rel="noopener noreferrer"
                         className="mt-1 text-sm text-primary-600 flex items-center gap-1">
                         Join Meeting <ExternalLink size={12} />
@@ -71,12 +85,12 @@ export default function Meetings() {
                 </div>
 
                 <div className="flex flex-col items-end gap-2">
-                  <span className={`badge ${statusBadge[m.status]}`}>{m.status}</span>
+                  <span className={`badge ${statusBadge[m.status]}`}>{label(m.status)}</span>
                   <div className="flex gap-1">
-                    {m.status === 'detected' && (
-                      <button onClick={() => handleStatusUpdate(m.id, 'confirmed')} className="text-xs text-green-600 hover:underline">Confirm</button>
+                    {['detected', 'proposed', 'rescheduled'].includes(m.status) && (
+                      <button onClick={() => startConfirming(m)} className="text-xs text-green-600 hover:underline">Confirm</button>
                     )}
-                    {['detected', 'proposed', 'confirmed'].includes(m.status) && (
+                    {['detected', 'proposed', 'rescheduled', 'confirmed'].includes(m.status) && (
                       <button onClick={() => handleStatusUpdate(m.id, 'cancelled')} className="text-xs text-red-600 hover:underline ml-2">Cancel</button>
                     )}
                     {m.status === 'confirmed' && (
@@ -85,6 +99,18 @@ export default function Meetings() {
                   </div>
                 </div>
               </div>
+              {confirming?.id === m.id && (
+                <form className="flex flex-wrap items-end gap-3 mt-4" onSubmit={e => { e.preventDefault(); update(m.id, { status: 'confirmed', confirmed_date: new Date(confirming.date).toISOString(), ...(confirming.link && { meeting_link: confirming.link }) }, 'Meeting confirmed'); }}>
+                  <label className="text-sm">Date and time (your time zone)
+                    <input className="input-field" type="datetime-local" required value={confirming.date} onChange={e => setConfirming({ ...confirming, date: e.target.value })} />
+                  </label>
+                  <label className="text-sm flex-1 min-w-[200px]">Meeting link
+                    <input className="input-field" type="url" placeholder="https://" value={confirming.link} onChange={e => setConfirming({ ...confirming, link: e.target.value })} />
+                  </label>
+                  <button className="btn-primary" disabled={busy !== null}>Confirm meeting</button>
+                  <button type="button" className="btn-secondary" onClick={() => setConfirming(null)}>Back</button>
+                </form>
+              )}
             </div>
           ))}
         </div>

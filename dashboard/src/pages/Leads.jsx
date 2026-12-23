@@ -1,6 +1,9 @@
 import { useState } from 'react';
-import { useApi } from '../hooks/useApi';
+import { Link } from 'react-router-dom';
+import { useApi, useAction } from '../hooks/useApi';
 import api from '../utils/api';
+import ErrorBanner from '../components/ErrorBanner';
+import { label, safeUrl } from '../utils/format';
 import { Search, Plus, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 
 const statusBadge = {
@@ -19,19 +22,17 @@ export default function Leads() {
   if (search) params.set('search', search);
   if (statusFilter) params.set('status', statusFilter);
 
-  const { data, loading, refetch } = useApi(`/leads?${params}`);
+  const { busy, run } = useAction();
+  const { data, loading, error, refetch } = useApi(`/leads?${params}`);
 
   const [form, setForm] = useState({ company_name: '', website: '', industry: '', location_country: '', location_city: '', source: 'manual_entry' });
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    try {
-      await api.post('/leads', form);
+    if (await run('create', () => api.post('/leads', form), 'Lead added')) {
       setShowCreate(false);
       setForm({ company_name: '', website: '', industry: '', location_country: '', location_city: '', source: 'manual_entry' });
       refetch();
-    } catch (err) {
-      alert(err.message);
     }
   };
 
@@ -56,16 +57,18 @@ export default function Leads() {
       {showCreate && (
         <form onSubmit={handleCreate} className="card p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           <input className="input-field" placeholder="Company Name *" value={form.company_name} onChange={e => setForm({...form, company_name: e.target.value})} required />
-          <input className="input-field" placeholder="Website (https://...)" value={form.website} onChange={e => setForm({...form, website: e.target.value})} />
+          <input className="input-field" placeholder="Website" value={form.website} onChange={e => setForm({...form, website: e.target.value})} />
           <input className="input-field" placeholder="Industry" value={form.industry} onChange={e => setForm({...form, industry: e.target.value})} />
           <input className="input-field" placeholder="Country" value={form.location_country} onChange={e => setForm({...form, location_country: e.target.value})} />
           <input className="input-field" placeholder="City" value={form.location_city} onChange={e => setForm({...form, location_city: e.target.value})} />
           <div className="flex gap-2">
-            <button type="submit" className="btn-primary">Save</button>
+            <button type="submit" disabled={busy !== null} className="btn-primary">Save</button>
             <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
           </div>
         </form>
       )}
+
+      <ErrorBanner error={error} onRetry={refetch} />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3">
@@ -116,12 +119,12 @@ export default function Leads() {
               ) : leads.length === 0 ? (
                 <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No leads found</td></tr>
               ) : leads.map(lead => (
-                <tr key={lead.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer">
+                <tr key={lead.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                   <td className="px-4 py-3">
-                    <div className="font-medium">{lead.company_name}</div>
-                    {lead.website && (
-                      <a href={lead.website} target="_blank" rel="noopener noreferrer" className="text-xs text-primary-600 flex items-center gap-1">
-                        {new URL(lead.website).hostname} <ExternalLink size={10} />
+                    <Link to={`/leads/${lead.id}`} className="font-medium hover:text-primary-600">{lead.company_name}</Link>
+                    {safeUrl(lead.website) && (
+                      <a href={safeUrl(lead.website).href} target="_blank" rel="noopener noreferrer" className="text-xs text-primary-600 flex items-center gap-1">
+                        {safeUrl(lead.website).hostname} <ExternalLink size={10} />
                       </a>
                     )}
                   </td>
@@ -131,7 +134,7 @@ export default function Leads() {
                   </td>
                   <td className="px-4 py-3">
                     <span className={`badge ${statusBadge[lead.status] || 'badge-gray'}`}>
-                      {lead.status}
+                      {label(lead.status)}
                     </span>
                   </td>
                   <td className="px-4 py-3">

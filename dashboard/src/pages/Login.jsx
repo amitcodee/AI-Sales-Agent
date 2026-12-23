@@ -48,7 +48,8 @@ export default function Login({ onLogin }) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input-field"
-              placeholder="admin@salesagent.local"
+              placeholder="you@company.com"
+              autoComplete="username"
               required
             />
           </div>
@@ -61,6 +62,7 @@ export default function Login({ onLogin }) {
               onChange={(e) => setPassword(e.target.value)}
               className="input-field"
               placeholder="Enter password"
+              autoComplete="current-password"
               required
             />
           </div>
@@ -69,9 +71,6 @@ export default function Login({ onLogin }) {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
 
-          <p className="text-xs text-gray-400 text-center mt-4">
-            Default: admin@salesagent.local / admin123
-          </p>
         </form>
       </div>
     </div>

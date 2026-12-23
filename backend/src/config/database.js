@@ -1,3 +1,7 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const bcrypt = require('bcrypt');
 const { Pool } = require('pg');
 const config = require('./env');
 
@@ -53,8 +57,7 @@ const transaction = async (callback) => {
 
 const testConnection = async () => {
   try {
-    const result = await pool.query('SELECT NOW()');
-    console.log('Database connected:', result.rows[0].now);
+    await pool.query('SELECT 1');
     return true;
   } catch (err) {
     console.error('Database connection failed:', err.message);
@@ -62,67 +65,82 @@ const testConnection = async () => {
   }
 };
 
-const autoInit = async () => {
-  try {
-    // Check if users table exists
-    const tableCheck = await pool.query(
-      "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users')"
+// db/ in the repo and backend/sql in the Docker image hold the same files.
+const findSqlDir = () => {
+  const candidates = [
+    path.resolve(__dirname, '../../sql'),
+    path.resolve(__dirname, '../../../db'),
+  ];
+  const dir = candidates.find((p) => fs.existsSync(path.join(p, 'init.sql')));
+  if (!dir) throw new Error(`Could not find init.sql in: ${candidates.join(', ')}`);
+  return dir;
+};
+
+// Creates the schema if needed and applies any migration not yet recorded.
+const migrate = async () => {
+  const sqlDir = findSqlDir();
+  await transaction(async (client) => {
+    // Two instances starting together must not both create the schema.
+    await client.query('SELECT pg_advisory_xact_lock(727001)');
+
+    const { rows } = await client.query("SELECT to_regclass('public.users') IS NOT NULL AS exists");
+    if (!rows[0].exists) {
+      await client.query(fs.readFileSync(path.join(sqlDir, 'init.sql'), 'utf8'));
+      console.log('Schema created from init.sql');
+    }
+
+    await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL, applied_at TIMESTAMPTZ DEFAULT NOW())`);
+    const applied = new Set(
+      (await client.query('SELECT version FROM schema_migrations')).rows.map((r) => r.version)
     );
 
-    if (tableCheck.rows[0].exists) {
-      console.log('Database schema already initialized');
-      // Ensure admin user exists even if schema was created externally
-      const userCheck = await pool.query("SELECT id FROM users WHERE email = 'admin@salesagent.local'");
-      if (userCheck.rows.length === 0) {
-        const bcrypt = require('bcrypt');
-        const hash = await bcrypt.hash('admin123', 12);
-        await pool.query(
-          "INSERT INTO users (email, password_hash, full_name, role) VALUES ($1, $2, 'Admin User', 'admin') ON CONFLICT (email) DO NOTHING",
-          ['admin@salesagent.local', hash]
-        );
-        console.log('Default admin user created');
-      }
-      return true;
+    const migrationsDir = path.join(sqlDir, 'migrations');
+    const files = fs.readdirSync(migrationsDir).filter((f) => /^\d+_.*\.sql$/.test(f)).sort();
+    for (const file of files) {
+      const version = parseInt(file, 10);
+      if (applied.has(version)) continue;
+      await client.query(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+      await client.query(
+        'INSERT INTO schema_migrations (version, name) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING',
+        [version, file.replace(/^\d+_|\.sql$/g, '')]
+      );
+      console.log(`Applied migration ${file}`);
     }
+  });
+};
 
-    console.log('Database schema not found, running auto-initialization...');
+// Earlier versions of seed.sql shipped this hash, which matches no known password.
+const BROKEN_SEED_HASH = '$2b$12$LJ3m4ys3Lk0TSwHiVbBDxO8GpWmCnQY9B.m0AOOK0R/JmGsPGMxlO';
 
-    const fs = require('fs');
-    const path = require('path');
-    const possiblePaths = [
-      path.resolve(__dirname, '../../../db'),       // local dev: backend/src/config -> repo/db
-      path.resolve(__dirname, '../../sql'),          // Docker: /app/src/config -> /app/sql
-      '/app/sql',
-    ];
+const ensureAdmin = async () => {
+  const { rows: users } = await pool.query('SELECT id, password_hash FROM users');
+  const broken = users.find((u) => u.password_hash === BROKEN_SEED_HASH);
+  if (users.length > 0 && !broken) return;
 
-    let dbDir = null;
-    for (const p of possiblePaths) {
-      if (fs.existsSync(path.join(p, 'init.sql'))) {
-        dbDir = p;
-        break;
-      }
-    }
+  let password = config.admin.password;
+  if (!password) {
+    password = config.nodeEnv === 'production' ? crypto.randomBytes(12).toString('base64url') : 'admin123';
+    console.warn(`ADMIN_PASSWORD is not set. Initial admin password: ${password} (change it in Settings > Security)`);
+  }
+  const hash = await bcrypt.hash(password, config.bcrypt.rounds);
 
-    if (!dbDir) {
-      console.error('Could not find init.sql in any of:', possiblePaths);
-      return false;
-    }
-
-    const initSql = fs.readFileSync(path.join(dbDir, 'init.sql'), 'utf8');
-    await pool.query(initSql);
-    console.log('Schema created from init.sql');
-
-    const seedPath = path.join(dbDir, 'seed.sql');
-    if (fs.existsSync(seedPath)) {
-      await pool.query(fs.readFileSync(seedPath, 'utf8'));
-      console.log('Seed data inserted from seed.sql');
-    }
-
-    return true;
-  } catch (err) {
-    console.error('Auto-initialization failed:', err.message);
-    return false;
+  if (broken) {
+    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, broken.id]);
+    console.log('Repaired the seeded admin password');
+  } else {
+    await pool.query(
+      `INSERT INTO users (email, password_hash, full_name, role) VALUES ($1, $2, 'Admin User', 'admin')
+       ON CONFLICT (email) DO NOTHING`,
+      [config.admin.email, hash]
+    );
+    console.log(`Admin user created: ${config.admin.email}`);
   }
 };
 
-module.exports = { pool, query, getClient, transaction, testConnection, autoInit };
+const autoInit = async () => {
+  await migrate();
+  await ensureAdmin();
+};
+
+module.exports = { pool, query, getClient, transaction, testConnection, autoInit, findSqlDir };

@@ -1,4 +1,41 @@
 const config = require('../config/env');
+const settings = require('./settings');
+
+const CLASSIFICATIONS = [
+  'positive', 'negative', 'interested', 'not_interested', 'more_info', 'pricing_request',
+  'meeting_request', 'out_of_office', 'unsubscribe', 'bounce', 'spam', 'unknown',
+];
+const RESEARCH_LISTS = [
+  'services_offered', 'pain_points', 'opportunities', 'tech_stack',
+  'website_issues', 'seo_issues', 'mobile_issues', 'missing_features',
+];
+
+const upstreamError = (message) => Object.assign(new Error(message), { status: 502 });
+
+// Models return stray text around the JSON, or values of the wrong type. Nothing below trusts the shape.
+const parseJson = (text) => {
+  for (const candidate of [text, (text || '').match(/\{[\s\S]*\}/)?.[0]]) {
+    try {
+      const value = JSON.parse(candidate);
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    } catch {}
+  }
+  return null;
+};
+
+const toText = (value) => (typeof value === 'string' ? value.trim() : '');
+const toList = (value) => (Array.isArray(value) ? value : value ? [value] : [])
+  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)).trim())
+  .filter(Boolean);
+
+const parseEmail = (text) => {
+  const data = parseJson(text);
+  const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
+  const body = toText(data?.body);
+  if (!subject || !body) throw upstreamError('The AI model did not return a usable email. Try again.');
+  return { subject, body };
+};
+
 
 class OllamaService {
   constructor() {
@@ -19,10 +56,11 @@ class OllamaService {
   }
 
   async generate(prompt, options = {}) {
-    const { model, temperature = 0.7, maxTokens = 2048, system } = options;
+    const { model, temperature = 0.7, maxTokens = 2048, system, json = false } = options;
+    const saved = await settings.getEdited('ollama_config');
 
     const body = {
-      model: model || this.model,
+      model: model || saved?.model || this.model,
       prompt,
       stream: false,
       options: {
@@ -31,20 +69,31 @@ class OllamaService {
       },
     };
 
+    if (json) {
+      body.format = 'json';
+    }
+
     if (system) {
       body.system = system;
     }
 
-    const response = await fetch(`${this.baseUrl}/api/generate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeout),
-    });
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeout),
+      });
+    } catch (err) {
+      throw upstreamError(err.name === 'TimeoutError'
+        ? `Ollama did not answer within ${this.timeout / 1000}s`
+        : `Cannot reach Ollama at ${this.baseUrl}`);
+    }
 
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Ollama error (${response.status}): ${text}`);
+      throw upstreamError(`Ollama error (${response.status}): ${text.substring(0, 300)}`);
     }
 
     const data = await response.json();
@@ -83,18 +132,13 @@ Respond ONLY with valid JSON, no other text.`;
     const result = await this.generate(prompt, {
       system: 'You are a business analyst. Analyze businesses objectively. Only report confirmed issues, never fabricate problems. Output valid JSON only.',
       temperature: 0.3,
+      json: true,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      // Try to extract JSON from response
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { summary: result.text, raw: true };
-    }
+    const data = parseJson(result.text) || { summary: result.text };
+    const research = { summary: toText(data.summary), ai_model_used: result.model };
+    for (const key of RESEARCH_LISTS) research[key] = toList(data[key]);
+    return research;
   }
 
   async generateColdEmail(data) {
@@ -107,8 +151,6 @@ Their Website: ${data.website || 'N/A'}
 Their Problems: ${(data.painPoints || []).join(', ') || 'None identified'}
 Opportunities: ${(data.opportunities || []).join(', ') || 'General consultation'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
-Sender: ${data.senderName || 'Sales Representative'}
-Sender Company: ${data.senderCompany || ''}
 
 Requirements:
 - Subject line under 60 characters
@@ -119,6 +161,8 @@ Requirements:
 - No generic AI language like "I hope this finds you well"
 - No fabricated claims about their business
 - Do not use exclamation marks excessively
+- No placeholders in square brackets
+- Do not write a sign-off or signature, one is added automatically
 
 Respond in this JSON format:
 {
@@ -131,17 +175,10 @@ Respond ONLY with valid JSON.`;
     const result = await this.generate(prompt, {
       system: 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.',
       temperature: 0.7,
+      json: true,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      throw new Error('Failed to parse email generation response');
-    }
+    return { ...parseEmail(result.text), ai_model_used: result.model };
   }
 
   async generateFollowUp(data) {
@@ -163,6 +200,8 @@ Requirements:
 - Maintain professional but warm tone
 - End with a simple question or CTA
 - Under 100 words for body
+- No placeholders in square brackets
+- Do not write a sign-off or signature, one is added automatically
 
 Respond in this JSON format:
 {
@@ -175,17 +214,10 @@ Respond ONLY with valid JSON.`;
     const result = await this.generate(prompt, {
       system: 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.',
       temperature: 0.7,
+      json: true,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      throw new Error('Failed to parse follow-up generation response');
-    }
+    return { ...parseEmail(result.text), ai_model_used: result.model };
   }
 
   async classifyReply(replyText, originalContext) {
@@ -226,21 +258,24 @@ Respond ONLY with valid JSON.`;
     const result = await this.generate(prompt, {
       system: 'You are an email analyst. Classify email replies accurately. Do not interpret out-of-office as interest. Output valid JSON only.',
       temperature: 0.2,
+      json: true,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { classification: 'unknown', sentiment: 'neutral', has_meeting_intent: false, summary: 'Could not classify' };
-    }
+    const data = parseJson(result.text) || {};
+    const label = toText(data.classification).toLowerCase().replace(/[\s-]+/g, '_');
+    const sentiment = toText(data.sentiment).toLowerCase();
+    return {
+      classification: CLASSIFICATIONS.includes(label) ? label : 'unknown',
+      sentiment: ['positive', 'neutral', 'negative'].includes(sentiment) ? sentiment : 'neutral',
+      has_meeting_intent: data.has_meeting_intent === true || label === 'meeting_request',
+      summary: toText(data.summary) || 'Could not classify',
+      ai_model_used: result.model,
+    };
   }
 
-  async detectMeeting(replyText) {
+  async detectMeeting(replyText, receivedAt) {
     const prompt = `Analyze this email for meeting/call scheduling details.
+The email was received on ${new Date(receivedAt || Date.now()).toISOString()}.
 
 Email:
 ${(replyText || '').substring(0, 2000)}
@@ -267,17 +302,20 @@ Respond ONLY with valid JSON. Only set "confirmed" if there is clear confirmatio
     const result = await this.generate(prompt, {
       system: 'You are a scheduling assistant. Extract meeting details accurately. Never assume confirmation without evidence. Output valid JSON only.',
       temperature: 0.2,
+      json: true,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { has_meeting: false, notes: 'Could not parse meeting details' };
-    }
+    const data = parseJson(result.text) || {};
+    const link = toText(data.meeting_link);
+    return {
+      has_meeting: data.has_meeting === true,
+      status: toText(data.status).toLowerCase(),
+      meeting_type: toText(data.meeting_type).substring(0, 100) || 'unknown',
+      proposed_dates: toList(data.proposed_dates),
+      time_zone: toText(data.time_zone).substring(0, 100) || null,
+      meeting_link: /^https?:\/\//i.test(link) ? link : null,
+      notes: toText(data.notes),
+    };
   }
 }
 

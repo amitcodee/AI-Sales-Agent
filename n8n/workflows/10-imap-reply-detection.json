@@ -1,107 +1,75 @@
 {
   "name": "10 - IMAP Reply Detection",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
         }
       },
       "id": "schedule",
       "name": "Every 5 Minutes",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 300]
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
-        "mailbox": "INBOX",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/check-inbox",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
         "options": {
-          "customHeaders": true
+          "timeout": 900000
         }
       },
-      "id": "imap-fetch",
-      "name": "Fetch New Emails",
-      "type": "n8n-nodes-base.emailReadImap",
-      "typeVersion": 2,
-      "position": [440, 300],
-      "credentials": {
-        "imap": { "id": "IMAP_CREDENTIAL_ID", "name": "Sales Agent IMAP" }
-      },
-      "notes": "Configure IMAP credentials in n8n. Use 'unseen' filter to only get new emails."
-    },
-    {
-      "parameters": {
-        "jsCode": "const items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const email = item.json;\n  results.push({\n    json: {\n      from_email: email.from?.value?.[0]?.address || email.from || '',\n      from_name: email.from?.value?.[0]?.name || '',\n      subject: email.subject || '',\n      body_text: email.text || email.textPlain || '',\n      imap_message_id: email.messageId || email.headers?.['message-id'] || '',\n      in_reply_to: email.inReplyTo || email.headers?.['in-reply-to'] || '',\n      references_header: email.references || email.headers?.references || '',\n      received_at: email.date || new Date().toISOString()\n    }\n  });\n}\n\nreturn results.length > 0 ? results : [{ json: { _empty: true } }];"
-      },
-      "id": "parse-emails",
-      "name": "Parse Emails",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "conditions": [
-            { "id": "not-empty", "leftValue": "={{ $json._empty }}", "rightValue": true, "operator": { "type": "boolean", "operation": "notEqual" } }
-          ]
-        }
-      },
-      "id": "filter",
-      "name": "Filter Empty",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/reply",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": { "timeout": 30000 }
-      },
-      "id": "save-reply",
-      "name": "Save Reply to CRM",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/classify-reply",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ reply_id: $json.reply?.id, body_text: $node['Parse Emails'].json.body_text }) }}"
-      },
-      "id": "classify",
-      "name": "Trigger Classification",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [1320, 300]
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Every 5 Minutes": { "main": [[{ "node": "Fetch New Emails", "type": "main", "index": 0 }]] },
-    "Fetch New Emails": { "main": [[{ "node": "Parse Emails", "type": "main", "index": 0 }]] },
-    "Parse Emails": { "main": [[{ "node": "Filter Empty", "type": "main", "index": 0 }]] },
-    "Filter Empty": { "main": [[{ "node": "Save Reply to CRM", "type": "main", "index": 0 }]] },
-    "Save Reply to CRM": { "main": [[{ "node": "Trigger Classification", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "tags": [{ "name": "sales-agent" }]
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

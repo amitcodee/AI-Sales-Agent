@@ -1,5 +1,33 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-23 - Working pipeline (Session 2)
+
+### Fixed
+- Fresh Docker Compose installs could not be logged into: the seeded admin password hash matched no password. Affected databases are repaired on startup
+- The dashboard container proxied to a host name missing from docker-compose.yml
+- The n8n workflows used GET instead of POST and relied on endpoints and columns that did not exist
+- Nothing sent approved emails or scheduled follow-ups
+- Out-of-office replies ended a sequence; opt-outs found in replies were not enforced
+- Cancelled campaigns kept their approved email
+- Sending limits saved in Settings were ignored
+- Only one lead could be saved without a website, and leads with sent email could not be deleted
+- Encoded replies were stored undecoded, and replies already read in a mail client were missed
+- Dashboard: a wrong password showed "Session expired", the menu could not be reopened on desktop, load errors were hidden
+
+### Added
+- `services/pipeline.js`: all pipeline rules in one place, used by the dashboard and n8n
+- Dashboard: lead page, email editing, sending, inbox check, meeting confirmation, notifications, working settings, live workflow status
+- Lead discovery through OpenStreetMap, replacing a Google scraper that returned nothing
+- Bounce detection, threaded follow-ups, opt-out line, working hours
+- Automatic database migrations and an automated test suite
+
+### Security
+- The login page no longer shows default credentials. Production never falls back to a known password, JWT secret or webhook secret
+- All dependencies with known vulnerabilities were updated or replaced (`npm audit` is clean). `cheerio` gave way to `htmlparser2`
+- A malicious lead website can no longer freeze the backend with extreme nesting or very long words
+- Login attempts are limited, viewers are read-only, and lead websites cannot point at internal addresses
+
+
 ## 2026-12-17 - Initial Build (Session 1)
 
 ### Phase 1 - Project Audit

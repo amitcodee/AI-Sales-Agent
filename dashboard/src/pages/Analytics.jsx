@@ -1,8 +1,9 @@
 import { useApi } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, Legend } from 'recharts';
 
 export default function Analytics() {
-  const { data: overview } = useApi('/analytics/overview');
+  const { data: overview, error, refetch } = useApi('/analytics/overview');
   const { data: daily } = useApi('/analytics/daily?days=30');
   const { data: replyRates } = useApi('/analytics/reply-rates');
 
@@ -16,6 +17,9 @@ export default function Analytics() {
     meetings: parseInt(d.meetings_detected),
   }));
 
+  // Counts arrive as strings
+  const rates = (replyRates?.replyRates || []).map(r => ({ email_type: r.email_type, sent: Number(r.sent), replied: Number(r.replied) }));
+
   const totalSent = parseInt(stats.emails_sent || 0);
   const totalReplies = parseInt(stats.total_replies || 0);
   const replyRate = totalSent > 0 ? ((totalReplies / totalSent) * 100).toFixed(1) : 0;
@@ -28,6 +32,8 @@ export default function Analytics() {
         <h2 className="text-2xl font-bold">Analytics</h2>
         <p className="text-sm text-gray-500">Performance metrics and trends</p>
       </div>
+
+      <ErrorBanner error={error} onRetry={refetch} />
 
       {/* Key Metrics */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -70,9 +76,9 @@ export default function Analytics() {
       {/* Reply Rates by Email Type */}
       <div className="card p-6">
         <h3 className="text-sm font-semibold mb-4">Reply Rate by Email Type</h3>
-        {(replyRates?.replyRates || []).length > 0 ? (
+        {rates.length > 0 ? (
           <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={replyRates.replyRates}>
+            <BarChart data={rates}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="email_type" tick={{ fontSize: 12 }} />
               <YAxis tick={{ fontSize: 12 }} />

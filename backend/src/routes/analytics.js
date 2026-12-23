@@ -138,8 +138,9 @@ router.get('/reply-rates', authenticate, async (req, res, next) => {
 router.get('/recent-activity', authenticate, async (req, res, next) => {
   try {
     const result = await db.query(`
-      SELECT * FROM activity_logs
-      ORDER BY created_at DESC LIMIT 50
+      SELECT al.*, u.full_name AS user_name FROM activity_logs al
+      LEFT JOIN users u ON u.id = al.user_id
+      ORDER BY al.created_at DESC LIMIT 50
     `);
 
     res.json({ activities: result.rows });

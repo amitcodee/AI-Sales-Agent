@@ -1,126 +1,74 @@
 {
   "name": "02 - Lead Qualification",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "qualify-lead",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "qualify-lead"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-qualify-lead"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT l.*, s_industry.value AS target_industries, s_locations.value AS target_locations FROM leads l LEFT JOIN settings s_industry ON s_industry.key = 'target_industries' LEFT JOIN settings s_locations ON s_locations.key = 'target_locations' WHERE l.id = '{{$json.body.lead_id}}' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-lead",
-      "name": "Get Lead",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const lead = $input.first().json;\n\nif (!lead || !lead.id) {\n  throw new Error('Lead not found: ' + $node.Webhook.json.body.lead_id);\n}\n\nlet score = 0;\nconst reasons = [];\n\n// Criterion 1: Has a website (20 pts)\nif (lead.website && lead.website.trim() !== '') {\n  score += 20;\n  reasons.push('Has website (+20)');\n} else {\n  reasons.push('No website (0)');\n}\n\n// Criterion 2: Industry match (30 pts)\nlet targetIndustries = [];\ntry {\n  targetIndustries = JSON.parse(lead.target_industries || '[]');\n} catch (e) {\n  targetIndustries = [];\n}\n\nif (targetIndustries.length > 0 && lead.industry) {\n  const industryLower = (lead.industry || '').toLowerCase();\n  const matched = targetIndustries.some(ti => industryLower.includes(ti.toLowerCase()));\n  if (matched) {\n    score += 30;\n    reasons.push(`Industry match: ${lead.industry} (+30)`);\n  } else {\n    reasons.push(`Industry not in target list: ${lead.industry} (0)`);\n  }\n} else if (!lead.industry) {\n  reasons.push('Industry unknown (0)');\n} else {\n  // No target list configured — give partial credit\n  score += 15;\n  reasons.push('Industry present, no filter configured (+15)');\n}\n\n// Criterion 3: Location match (20 pts)\nlet targetLocations = [];\ntry {\n  targetLocations = JSON.parse(lead.target_locations || '[]');\n} catch (e) {\n  targetLocations = [];\n}\n\nconst leadLocation = `${lead.location_city || ''} ${lead.location_country || ''}`.toLowerCase().trim();\nif (targetLocations.length > 0 && leadLocation !== '') {\n  const locationMatched = targetLocations.some(tl => leadLocation.includes(tl.toLowerCase()));\n  if (locationMatched) {\n    score += 20;\n    reasons.push(`Location match: ${leadLocation} (+20)`);\n  } else {\n    reasons.push(`Location not in target: ${leadLocation} (0)`);\n  }\n} else if (leadLocation !== '') {\n  score += 10;\n  reasons.push('Location present, no filter configured (+10)');\n} else {\n  reasons.push('Location unknown (0)');\n}\n\n// Criterion 4: Company name completeness (10 pts)\nif (lead.company_name && lead.company_name.trim().length > 2) {\n  score += 10;\n  reasons.push('Company name present (+10)');\n}\n\n// Criterion 5: Source quality (20 pts)\nconst highQualitySources = ['directory', 'referral', 'linkedin', 'manual'];\nif (lead.source && highQualitySources.includes((lead.source || '').toLowerCase())) {\n  score += 20;\n  reasons.push(`High quality source: ${lead.source} (+20)`);\n} else if (lead.source) {\n  score += 10;\n  reasons.push(`Standard source: ${lead.source} (+10)`);\n} else {\n  reasons.push('Source unknown (0)');\n}\n\n// Cap score at 100\nscore = Math.min(score, 100);\n\n// Determine qualification status\nlet qualificationStatus = 'disqualified';\nif (score >= 70) qualificationStatus = 'qualified';\nelse if (score >= 40) qualificationStatus = 'needs_review';\n\nreturn [{ json: {\n  lead_id: lead.id,\n  qualification_score: score,\n  qualification_status: qualificationStatus,\n  score_reasons: reasons,\n  company_name: lead.company_name,\n  current_status: lead.status\n} }];"
-      },
-      "id": "score-lead",
-      "name": "Score Lead",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE leads SET qualification_score = {{$json.qualification_score}}, status = CASE WHEN '{{$json.qualification_status}}' = 'qualified' AND status = 'new' THEN 'qualified' WHEN '{{$json.qualification_status}}' = 'disqualified' THEN 'disqualified' ELSE status END, updated_at = NOW() WHERE id = '{{$json.lead_id}}'",
-        "options": {}
-      },
-      "id": "update-lead",
-      "name": "Update Qualification Score",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [880, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": false },
-          "conditions": [
-            {
-              "id": "is-qualified",
-              "leftValue": "={{ $json.qualification_status }}",
-              "rightValue": "qualified",
-              "operator": { "type": "string", "operation": "equals" }
-            }
-          ]
-        }
-      },
-      "id": "filter-qualified",
-      "name": "Only Qualified Leads",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/research",
+        "method": "POST",
+        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/qualify",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ lead_id: $json.lead_id, trigger: 'qualification' }) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "trigger-research",
-      "name": "Trigger Business Research",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('02_lead_qualification', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1540, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Lead", "type": "main", "index": 0 }]] },
-    "Get Lead": { "main": [[{ "node": "Score Lead", "type": "main", "index": 0 }]] },
-    "Score Lead": { "main": [[{ "node": "Update Qualification Score", "type": "main", "index": 0 }]] },
-    "Update Qualification Score": { "main": [[{ "node": "Only Qualified Leads", "type": "main", "index": 0 }]] },
-    "Only Qualified Leads": { "main": [[{ "node": "Trigger Business Research", "type": "main", "index": 0 }]] },
-    "Trigger Business Research": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

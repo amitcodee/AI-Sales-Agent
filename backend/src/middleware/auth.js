@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 const db = require('../config/database');
@@ -22,6 +23,9 @@ const authenticate = async (req, res, next) => {
     }
 
     req.user = result.rows[0];
+    if (req.user.role === 'viewer' && req.method !== 'GET' && req.baseUrl !== '/api/auth') {
+      return res.status(403).json({ error: 'Viewers have read-only access' });
+    }
     next();
   } catch (err) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
@@ -42,8 +46,9 @@ const requireRole = (...roles) => {
 
 // Webhook auth for n8n calls
 const authenticateWebhook = (req, res, next) => {
-  const secret = req.headers['x-webhook-secret'];
-  if (!config.n8n.webhookSecret || secret !== config.n8n.webhookSecret) {
+  const digest = (value) => crypto.createHash('sha256').update(String(value)).digest();
+  const secret = req.headers['x-webhook-secret'] || '';
+  if (!config.n8n.webhookSecret || !crypto.timingSafeEqual(digest(secret), digest(config.n8n.webhookSecret))) {
     return res.status(401).json({ error: 'Invalid webhook secret' });
   }
   next();
