@@ -1,9 +1,18 @@
 const nodemailer = require('nodemailer');
 const config = require('../config/env');
 const db = require('../config/database');
+const settings = require('./settings');
+
+const blocked = (message, code) => Object.assign(new Error(message), { status: 409, code });
 
 class SmtpService {
   constructor() {
+    this.transporter = null;
+  }
+
+  // After the mail settings change.
+  reset() {
+    this.transporter?.close();
     this.transporter = null;
   }
 
@@ -13,10 +22,8 @@ class SmtpService {
         host: config.smtp.host,
         port: config.smtp.port,
         secure: config.smtp.secure,
-        auth: {
-          user: config.smtp.user,
-          pass: config.smtp.password,
-        },
+        auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.password } : undefined,
+        connectionTimeout: 15000,
         pool: true,
         maxConnections: 3,
         maxMessages: 10,
@@ -41,20 +48,21 @@ class SmtpService {
     }
   }
 
-  async checkDailyLimit() {
-    const result = await db.query(
-      `SELECT COUNT(*) FROM email_send_log WHERE sent_at >= CURRENT_DATE`,
-    );
-    return parseInt(result.rows[0].count) < config.rateLimit.dailyEmailLimit;
-  }
-
-  async checkDomainLimit(domain) {
-    const result = await db.query(
-      `SELECT COUNT(*) FROM email_send_log
-       WHERE to_domain = $1 AND sent_at >= NOW() - INTERVAL '1 hour'`,
+  // Throws when sending to this domain now would exceed a limit.
+  async checkLimits(domain) {
+    const limits = await settings.getSendLimits();
+    const { rows } = await db.query(
+      `SELECT COUNT(*) FILTER (WHERE sent_at >= CURRENT_DATE)::int AS today,
+              COUNT(*) FILTER (WHERE to_domain = $1 AND sent_at >= NOW() - INTERVAL '1 hour')::int AS domain_hour
+       FROM email_send_log WHERE sent_at >= LEAST(CURRENT_DATE::timestamptz, NOW() - INTERVAL '1 hour')`,
       [domain],
     );
-    return parseInt(result.rows[0].count) < config.rateLimit.perDomainHourlyLimit;
+    if (rows[0].today >= limits.daily) {
+      throw blocked(`Daily email limit (${limits.daily}) reached`, 'DAILY_LIMIT');
+    }
+    if (rows[0].domain_hour >= limits.perDomainHourly) {
+      throw blocked(`Hourly limit for ${domain} (${limits.perDomainHourly}) reached`, 'DOMAIN_LIMIT');
+    }
   }
 
   async checkSuppression(email) {
@@ -65,85 +73,33 @@ class SmtpService {
     return result.rows.length > 0;
   }
 
-  async checkDuplicate(messageId) {
-    if (!messageId) return false;
-    const result = await db.query(
-      'SELECT id FROM email_send_log WHERE message_id = $1',
-      [messageId],
-    );
-    return result.rows.length > 0;
-  }
-
-  async sendEmail(messageRecord) {
+  // Delivers one message. The caller owns message status; see pipeline.sendMessage.
+  async sendEmail(message, { inReplyTo, references } = {}) {
     const transporter = this.getTransporter();
     if (!transporter) {
-      throw new Error('SMTP not configured. Set SMTP_HOST in .env');
+      throw Object.assign(new Error('SMTP not configured. Add it in Settings > Connections'), { status: 503, code: 'NOT_CONFIGURED' });
     }
 
-    const { id, to_email, subject, body, body_html, from_name, from_email } = messageRecord;
-    const domain = to_email.split('@')[1];
-
-    // Safety checks
-    const isSuppressed = await this.checkSuppression(to_email);
-    if (isSuppressed) {
-      throw new Error(`Email ${to_email} is on suppression list`);
+    const toEmail = message.to_email.toLowerCase();
+    const domain = toEmail.split('@')[1];
+    if (await this.checkSuppression(toEmail)) {
+      throw blocked(`${toEmail} is on the suppression list`, 'SUPPRESSED');
     }
+    await this.checkLimits(domain);
 
-    const isDuplicate = await this.checkDuplicate(id);
-    if (isDuplicate) {
-      throw new Error(`Message ${id} already sent`);
-    }
+    const senderEmail = message.from_email || config.smtp.fromEmail || config.smtp.user;
+    const info = await transporter.sendMail({
+      from: { name: message.from_name || config.smtp.fromName || 'Sales Team', address: senderEmail },
+      to: toEmail,
+      subject: message.subject,
+      text: message.body,
+      html: message.body_html || undefined,
+      inReplyTo,
+      references,
+      headers: { 'List-Unsubscribe': `<mailto:${senderEmail}?subject=unsubscribe>` },
+    });
 
-    const withinDailyLimit = await this.checkDailyLimit();
-    if (!withinDailyLimit) {
-      throw new Error(`Daily email limit (${config.rateLimit.dailyEmailLimit}) reached`);
-    }
-
-    const withinDomainLimit = await this.checkDomainLimit(domain);
-    if (!withinDomainLimit) {
-      throw new Error(`Hourly domain limit for ${domain} reached`);
-    }
-
-    // Prepare and send
-    const senderName = from_name || config.smtp.fromName || 'Sales Team';
-    const senderEmail = from_email || config.smtp.fromEmail;
-
-    const mailOptions = {
-      from: `"${senderName}" <${senderEmail}>`,
-      to: to_email,
-      subject,
-      text: body,
-      html: body_html || undefined,
-      headers: {
-        'X-Campaign-ID': messageRecord.campaign_id || '',
-        'X-Message-ID': id || '',
-        'List-Unsubscribe': `<mailto:${senderEmail}?subject=unsubscribe>`,
-      },
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-
-    // Log the send
-    await db.query(
-      `INSERT INTO email_send_log (message_id, to_email, to_domain, status)
-       VALUES ($1, $2, $3, $4)`,
-      [id, to_email, domain, 'sent'],
-    );
-
-    // Update message status
-    if (id) {
-      await db.query(
-        `UPDATE email_messages SET status = 'sent', sent_at = NOW(), message_id = $1, smtp_response = $2
-         WHERE id = $3`,
-        [info.messageId, JSON.stringify(info.response), id],
-      );
-    }
-
-    return {
-      success: true,
-      messageId: info.messageId,
-      response: info.response,
-    };
+    return { messageId: info.messageId, response: info.response, domain };
   }
 
   async sendTestEmail(toEmail) {
@@ -153,7 +109,7 @@ class SmtpService {
     }
 
     const info = await transporter.sendMail({
-      from: `"${config.smtp.fromName || 'Test'}" <${config.smtp.fromEmail}>`,
+      from: { name: config.smtp.fromName || 'AI Sales Agent', address: config.smtp.fromEmail || config.smtp.user },
       to: toEmail,
       subject: 'AI Sales Agent - SMTP Test',
       text: 'This is a test email from AI Sales Agent. SMTP is configured correctly.',
@@ -171,7 +127,7 @@ class SmtpService {
 
     try {
       const info = await transporter.sendMail({
-        from: `"AI Sales Agent" <${config.smtp.fromEmail}>`,
+        from: { name: 'AI Sales Agent', address: config.smtp.fromEmail || config.smtp.user },
         to: toEmails.join(', '),
         subject: `[Sales Agent] ${subject}`,
         text: body,

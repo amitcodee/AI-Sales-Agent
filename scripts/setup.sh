@@ -47,24 +47,14 @@ cd dashboard && npm install && cd ..
 # Check PostgreSQL
 echo ""
 echo "Checking PostgreSQL connection..."
-if node -e "
-const { Pool } = require('./backend/node_modules/pg');
-require('dotenv').config();
-const pool = new Pool({
-  host: process.env.POSTGRES_HOST, port: process.env.POSTGRES_PORT,
-  database: process.env.POSTGRES_DB, user: process.env.POSTGRES_USER,
-  password: process.env.POSTGRES_PASSWORD
-});
-pool.query('SELECT 1').then(() => { console.log('  PostgreSQL: Connected'); pool.end(); }).catch(e => { console.log('  PostgreSQL: Not available (' + e.message + ')'); pool.end(); process.exit(1); });
-" 2>/dev/null; then
-  echo "Initializing database..."
-  cd backend && node src/utils/db-init.js && cd ..
+if (cd backend && node src/utils/db-init.js); then
+  echo "  PostgreSQL: ready"
 else
   echo ""
   echo "WARNING: PostgreSQL not available."
   echo "Options:"
   echo "  1. Install PostgreSQL locally"
-  echo "  2. Use Docker: docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=your_password -e POSTGRES_DB=ai_sales_agent postgres:16-alpine"
+  echo "  2. Use Docker: docker run -d -p 5432:5432 -e POSTGRES_USER=sales_agent -e POSTGRES_PASSWORD=your_password -e POSTGRES_DB=ai_sales_agent postgres:16-alpine"
   echo "  3. Use docker-compose: docker compose up postgres"
   echo ""
   echo "After PostgreSQL is ready, run: cd backend && npm run db:init"
@@ -92,5 +82,5 @@ echo "  Terminal 2: cd dashboard && npm run dev"
 echo ""
 echo "Dashboard: http://localhost:5173"
 echo "API: http://localhost:3001"
-echo "Login: admin@salesagent.local / admin123"
+echo "Login: ADMIN_EMAIL / ADMIN_PASSWORD from .env (default admin@salesagent.local / admin123)"
 echo "=================================="

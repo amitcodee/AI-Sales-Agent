@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
+const pipeline = require('../services/pipeline');
 
 const router = express.Router();
 
@@ -75,71 +76,15 @@ router.get('/:id', authenticate, async (req, res, next) => {
   }
 });
 
-// POST /api/replies - Store a reply (usually from n8n/IMAP)
+// POST /api/replies - Store a reply by hand
 router.post('/', authenticate, async (req, res, next) => {
   try {
-    const { campaign_id, message_id, contact_id, lead_id, from_email, from_name,
-            subject, body_text, body_html, raw_headers, imap_message_id,
-            in_reply_to, references_header, classification, sentiment,
-            has_meeting_intent, ai_summary, is_auto_reply, received_at } = req.body;
-
-    if (!from_email || !received_at) {
-      return res.status(400).json({ error: 'from_email and received_at are required' });
-    }
-
-    // Check duplicate
-    if (imap_message_id) {
-      const existing = await db.query('SELECT id FROM replies WHERE imap_message_id = $1', [imap_message_id]);
-      if (existing.rows.length > 0) {
-        return res.status(409).json({ error: 'Reply already recorded', existingId: existing.rows[0].id });
-      }
-    }
-
-    const result = await db.query(
-      `INSERT INTO replies (campaign_id, message_id, contact_id, lead_id, from_email, from_name,
-        subject, body_text, body_html, raw_headers, imap_message_id, in_reply_to, references_header,
-        classification, sentiment, has_meeting_intent, ai_summary, is_auto_reply, received_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
-      [campaign_id, message_id, contact_id, lead_id, from_email, from_name,
-       subject, body_text, body_html, raw_headers || {}, imap_message_id,
-       in_reply_to, references_header, classification, sentiment,
-       has_meeting_intent || false, ai_summary, is_auto_reply || false, received_at]
-    );
-
-    // If reply is to a campaign, update campaign status and pause follow-ups
-    if (campaign_id && !is_auto_reply) {
-      await db.query(
-        `UPDATE email_campaigns SET status = 'replied' WHERE id = $1 AND status != 'replied'`,
-        [campaign_id]
-      );
-      await db.query(
-        `UPDATE follow_up_schedules SET status = 'cancelled', cancel_reason = 'reply_received'
-         WHERE campaign_id = $1 AND status = 'scheduled'`,
-        [campaign_id]
-      );
-
-      if (lead_id) {
-        await db.query(
-          `UPDATE leads SET status = 'replied' WHERE id = $1 AND status NOT IN ('meeting_scheduled', 'converted')`,
-          [lead_id]
-        );
-      }
-    }
-
-    // Handle unsubscribe
-    if (classification === 'unsubscribe' && from_email) {
-      await db.query(
-        `INSERT INTO email_suppressions (email, domain, reason, source)
-         VALUES ($1, $2, 'unsubscribe', 'reply_detection')
-         ON CONFLICT (email) DO NOTHING`,
-        [from_email.toLowerCase(), from_email.split('@')[1]]
-      );
-      if (contact_id) {
-        await db.query(`UPDATE contacts SET status = 'unsubscribed' WHERE id = $1`, [contact_id]);
-      }
-    }
-
-    res.status(201).json({ reply: result.rows[0] });
+    const { reply } = await pipeline.ingestReply(req.body);
+    const { classification, sentiment, has_meeting_intent, ai_summary } = req.body;
+    if (!classification) return res.status(201).json({ reply });
+    res.status(201).json({
+      reply: await pipeline.applyClassification(reply.id, { classification, sentiment, has_meeting_intent, summary: ai_summary }),
+    });
   } catch (err) {
     next(err);
   }
@@ -154,18 +99,10 @@ router.put('/:id/classify', authenticate, async (req, res, next) => {
 
     const { classification, sentiment, has_meeting_intent, ai_summary } = req.body;
 
-    const result = await db.query(
-      `UPDATE replies SET classification = $1, sentiment = $2, has_meeting_intent = $3,
-        ai_summary = $4, is_processed = true, processed_at = NOW()
-       WHERE id = $5 RETURNING *`,
-      [classification, sentiment, has_meeting_intent || false, ai_summary, req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Reply not found' });
-    }
-
-    res.json({ reply: result.rows[0] });
+    if (!classification) return res.status(400).json({ error: 'classification is required' });
+    res.json({
+      reply: await pipeline.applyClassification(req.params.id, { classification, sentiment, has_meeting_intent, summary: ai_summary }),
+    });
   } catch (err) {
     next(err);
   }

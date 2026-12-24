@@ -96,7 +96,7 @@ router.put('/:id', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid message ID' });
     }
 
-    const fields = ['subject', 'body', 'body_html', 'from_name', 'from_email', 'status', 'scheduled_at'];
+    const fields = ['subject', 'body', 'body_html', 'from_name', 'from_email', 'scheduled_at'];
     const updates = [];
     const values = [];
     let idx = 1;

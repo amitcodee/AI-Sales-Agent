@@ -88,7 +88,7 @@ router.post('/', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'lead_id and email are required' });
     }
 
-    if (!validator.isEmail(email)) {
+    if (!validator.isEmail(String(email))) {
       return res.status(400).json({ error: 'Invalid email format' });
     }
 
@@ -119,6 +119,11 @@ router.put('/:id', authenticate, async (req, res, next) => {
     }
 
     const fields = ['first_name', 'last_name', 'full_name', 'email', 'role', 'designation', 'phone', 'linkedin_url', 'source', 'source_url', 'status', 'is_primary'];
+    if (req.body.email !== undefined) {
+      if (!validator.isEmail(String(req.body.email))) return res.status(400).json({ error: 'Invalid email format' });
+      req.body.email = req.body.email.toLowerCase().trim();
+    }
+
     const updates = [];
     const values = [];
     let idx = 1;

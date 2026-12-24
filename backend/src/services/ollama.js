@@ -1,10 +1,87 @@
 const config = require('../config/env');
+const settings = require('./settings');
+const providers = require('./ai-providers');
+
+const CLASSIFICATIONS = [
+  'positive', 'negative', 'interested', 'not_interested', 'more_info', 'pricing_request',
+  'meeting_request', 'out_of_office', 'unsubscribe', 'bounce', 'spam', 'unknown',
+];
+const RESEARCH_LISTS = [
+  'services_offered', 'pain_points', 'opportunities', 'tech_stack',
+  'website_issues', 'seo_issues', 'mobile_issues', 'missing_features',
+];
+
+// Ollama enforces these. Asked only for "JSON", small models leave out fields.
+const TEXT = { type: 'string' };
+const LIST = { type: 'array', items: TEXT };
+const FLAG = { type: 'boolean' };
+const schema = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+const EMAIL_SCHEMA = schema({ subject: TEXT, body: TEXT });
+const RESEARCH_SCHEMA = schema({ summary: TEXT, ...Object.fromEntries(RESEARCH_LISTS.map((key) => [key, LIST])) });
+const REPLY_SCHEMA = schema({
+  classification: { type: 'string', enum: CLASSIFICATIONS },
+  sentiment: { type: 'string', enum: ['positive', 'neutral', 'negative'] },
+  has_meeting_intent: FLAG,
+  summary: TEXT,
+});
+const MEETING_SCHEMA = schema({
+  has_meeting: FLAG, meeting_type: TEXT, status: TEXT, proposed_dates: LIST,
+  time_zone: { type: ['string', 'null'] }, meeting_link: { type: ['string', 'null'] }, notes: TEXT,
+});
+
+const upstreamError = (message) => Object.assign(new Error(message), { status: 502 });
+
+// Models return stray text around the JSON, or values of the wrong type. Nothing below trusts the shape.
+const parseJson = (text) => {
+  for (const candidate of [text, (text || '').match(/\{[\s\S]*\}/)?.[0]]) {
+    try {
+      const value = JSON.parse(candidate);
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    } catch {}
+  }
+  return null;
+};
+
+const toText = (value) => (typeof value === 'string' ? value.trim() : '');
+const toList = (value) => (Array.isArray(value) ? value : value ? [value] : [])
+  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)).trim())
+  .filter(Boolean);
+
+// The app adds the real signature. Models write their own anyway, often with "[Your Name]".
+const SIGN_OFF = /\n\s*(best|kind|warm) regards,?\s*(\n[^\n]{0,60}){0,4}$|\n\s*(best|regards|sincerely|cheers|thanks|thank you),?[ \t]*(\n[^\n]{0,60}){0,4}$/i;
+
+// Small models ignore the length limit and put half the email into the subject.
+const shortSubject = (subject, max = 70) => {
+  if (subject.length <= max) return subject;
+  const first = subject.split(/\s+[-–—|]\s+|(?<=[?!])\s+/)[0];
+  if (first.length <= max && first.length >= 15) return first;
+  return subject.substring(0, max + 1).replace(/\s+\S*$/, '')
+    // Not "... for Diana Bakery in"
+    .replace(/(?:[\s,;:&–—-]+(?:in|on|at|for|of|to|with|by|from|and|or|the|a|an|our|your|&))*[\s,;:&–—-]*$/i, '');
+};
+
+const parseEmail = (text) => {
+  const data = parseJson(text);
+  const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
+  const body = toText(data?.body).replace(SIGN_OFF, '').trim();
+  return subject && body ? { subject, body } : null;
+};
+
 
 class OllamaService {
   constructor() {
     this.baseUrl = config.ollama.baseUrl;
     this.model = config.ollama.model;
     this.timeout = config.ollama.timeout;
+  }
+
+  // True when Settings hands the writing to a paid platform instead.
+  isReplaced() {
+    return config.ai.writing && Boolean(providers.current());
+  }
+
+  async canWrite() {
+    return this.isReplaced() || this.isAvailable();
   }
 
   async isAvailable() {
@@ -19,10 +96,16 @@ class OllamaService {
   }
 
   async generate(prompt, options = {}) {
-    const { model, temperature = 0.7, maxTokens = 2048, system } = options;
+    // Every prompt that sets a format also describes the JSON it wants.
+    if (options.format && this.isReplaced()) {
+      return providers.ask({ prompt, system: options.system || 'Answer with valid JSON only.' });
+    }
+
+    const { model, temperature = 0.7, maxTokens = 2048, system, format } = options;
+    const saved = await settings.getEdited('ollama_config');
 
     const body = {
-      model: model || this.model,
+      model: model || saved?.model || this.model,
       prompt,
       stream: false,
       options: {
@@ -31,20 +114,31 @@ class OllamaService {
       },
     };
 
+    if (format) {
+      body.format = format;
+    }
+
     if (system) {
       body.system = system;
     }
 
-    const response = await fetch(`${this.baseUrl}/api/generate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeout),
-    });
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeout),
+      });
+    } catch (err) {
+      throw upstreamError(err.name === 'TimeoutError'
+        ? `Ollama did not answer within ${this.timeout / 1000}s`
+        : `Cannot reach Ollama at ${this.baseUrl}`);
+    }
 
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Ollama error (${response.status}): ${text}`);
+      throw upstreamError(`Ollama error (${response.status}): ${text.substring(0, 300)}`);
     }
 
     const data = await response.json();
@@ -54,6 +148,27 @@ class OllamaService {
       totalDuration: data.total_duration,
       evalCount: data.eval_count,
     };
+  }
+
+  async generateEmail(prompt, system) {
+    const attempt = async () => {
+      const result = await this.generate(prompt, { system, temperature: 0.7, format: EMAIL_SCHEMA, maxTokens: 700 });
+      const email = parseEmail(result.text);
+      // Small models still greet "[Business Owner]" when there is no name.
+      if (email) email.body = email.body.replace(/^\s*(?:hi|hello|hey|dear)\s+(?:\[[^\]\n]*\]|business owner|name unknown)[ \t]*[,:!]?/i, 'Hello,');
+      if (email) email.subject = shortSubject(email.subject);
+      return { result, email };
+    };
+    let done = await attempt();
+    if (!done.email || /\[[^\]\n]{2,60}\]/.test(`${done.email.subject} ${done.email.body}`)) {
+      const second = await attempt().catch((err) => {
+        if (done.email) return done; // better a draft for a human than none
+        throw err;
+      });
+      if (second.email) done = second;
+    }
+    if (!done.email) throw upstreamError('The AI model did not return a usable email. Try again.');
+    return { ...done.email, ai_model_used: done.result.model };
   }
 
   async generateResearchSummary(businessData) {
@@ -83,42 +198,39 @@ Respond ONLY with valid JSON, no other text.`;
     const result = await this.generate(prompt, {
       system: 'You are a business analyst. Analyze businesses objectively. Only report confirmed issues, never fabricate problems. Output valid JSON only.',
       temperature: 0.3,
+      format: RESEARCH_SCHEMA,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      // Try to extract JSON from response
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { summary: result.text, raw: true };
-    }
+    const data = parseJson(result.text) || { summary: result.text };
+    const research = { summary: toText(data.summary), ai_model_used: result.model };
+    for (const key of RESEARCH_LISTS) research[key] = toList(data[key]);
+    return research;
   }
 
   async generateColdEmail(data) {
     const prompt = `Write a cold email for B2B outreach.
 
-Recipient: ${data.contactName || 'Business Owner'}
+Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Their Industry: ${data.industry || 'Unknown'}
 Their Website: ${data.website || 'N/A'}
-Their Problems: ${(data.painPoints || []).join(', ') || 'None identified'}
-Opportunities: ${(data.opportunities || []).join(', ') || 'General consultation'}
+About them: ${data.about || 'Unknown'}
+Measured problems on their website: ${(data.problems || []).join(', ') || 'None'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
-Sender: ${data.senderName || 'Sales Representative'}
-Sender Company: ${data.senderCompany || ''}
+Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 
 Requirements:
 - Subject line under 60 characters
 - Body under 150 words
 - Professional but conversational tone
-- Reference a SPECIFIC observation about their business
+- Mention something specific they do, taken from "About them"
 - Clear, low-pressure call-to-action
 - No generic AI language like "I hope this finds you well"
-- No fabricated claims about their business
+- ${data.problems?.length ? 'The measured problems above are the only faults you may mention. Explain them in plain words' : 'We found no fault with their website. Do not say or hint that anything on it is missing, slow, outdated or not mobile-friendly. Offer our service instead'}
+- No made-up facts, numbers, clients or results
 - Do not use exclamation marks excessively
+- No placeholders in square brackets
+- Do not write a sign-off or signature, one is added automatically
 
 Respond in this JSON format:
 {
@@ -128,20 +240,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    const result = await this.generate(prompt, {
-      system: 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.',
-      temperature: 0.7,
-    });
-
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      throw new Error('Failed to parse email generation response');
-    }
+    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.');
   }
 
   async generateFollowUp(data) {
@@ -149,20 +248,24 @@ Respond ONLY with valid JSON.`;
     const prompt = `Write follow-up email #${followUpNumber} for a cold outreach campaign.
 
 Original Subject: ${data.originalSubject}
-Recipient: ${data.contactName || 'Business Owner'}
+Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Previous Email Summary: ${data.previousEmailSummary || 'Initial outreach about our services'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
+Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 Days Since Last Email: ${data.daysSinceLast || 3}
 
 Requirements:
 - Reference the previous email naturally
-- Add NEW value or insight (don't just repeat)
+- Add something new instead of repeating, but no made-up facts, numbers, clients or results
+- Do not claim any problem with their website that the previous email does not mention
 - Shorter than the original email
 - Keep the same thread (use "Re: " prefix on subject)
 - Maintain professional but warm tone
 - End with a simple question or CTA
 - Under 100 words for body
+- No placeholders in square brackets
+- Do not write a sign-off or signature, one is added automatically
 
 Respond in this JSON format:
 {
@@ -172,20 +275,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    const result = await this.generate(prompt, {
-      system: 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.',
-      temperature: 0.7,
-    });
-
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      throw new Error('Failed to parse follow-up generation response');
-    }
+    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.');
   }
 
   async classifyReply(replyText, originalContext) {
@@ -226,21 +316,29 @@ Respond ONLY with valid JSON.`;
     const result = await this.generate(prompt, {
       system: 'You are an email analyst. Classify email replies accurately. Do not interpret out-of-office as interest. Output valid JSON only.',
       temperature: 0.2,
+      format: REPLY_SCHEMA,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { classification: 'unknown', sentiment: 'neutral', has_meeting_intent: false, summary: 'Could not classify' };
-    }
+    const data = parseJson(result.text) || {};
+    const label = toText(data.classification).toLowerCase().replace(/[\s-]+/g, '_');
+    const sentiment = toText(data.sentiment).toLowerCase();
+    return {
+      classification: CLASSIFICATIONS.includes(label) ? label : 'unknown',
+      sentiment: ['positive', 'neutral', 'negative'].includes(sentiment) ? sentiment : 'neutral',
+      has_meeting_intent: data.has_meeting_intent === true || label === 'meeting_request',
+      summary: toText(data.summary) || 'Could not classify',
+      ai_model_used: result.model,
+    };
   }
 
-  async detectMeeting(replyText) {
+  async detectMeeting(replyText, receivedAt) {
+    // Small models cannot work out which date "Tuesday" is, so list them.
+    const received = new Date(receivedAt || Date.now());
+    const day = (offset) => new Date(received.getTime() + offset * 86400000)
+      .toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' });
     const prompt = `Analyze this email for meeting/call scheduling details.
+The email was received on ${day(0)}. The days after that are:
+${[1, 2, 3, 4, 5, 6, 7].map(day).join('\n')}
 
 Email:
 ${(replyText || '').substring(0, 2000)}
@@ -267,17 +365,20 @@ Respond ONLY with valid JSON. Only set "confirmed" if there is clear confirmatio
     const result = await this.generate(prompt, {
       system: 'You are a scheduling assistant. Extract meeting details accurately. Never assume confirmation without evidence. Output valid JSON only.',
       temperature: 0.2,
+      format: MEETING_SCHEMA,
     });
 
-    try {
-      return JSON.parse(result.text);
-    } catch {
-      const jsonMatch = result.text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
-      }
-      return { has_meeting: false, notes: 'Could not parse meeting details' };
-    }
+    const data = parseJson(result.text) || {};
+    const link = toText(data.meeting_link);
+    return {
+      has_meeting: data.has_meeting === true,
+      status: toText(data.status).toLowerCase(),
+      meeting_type: toText(data.meeting_type).substring(0, 100) || 'unknown',
+      proposed_dates: toList(data.proposed_dates),
+      time_zone: toText(data.time_zone).replace(/^(null|none|unknown)$/i, '').substring(0, 100) || null,
+      meeting_link: /^https?:\/\//i.test(link) ? link : null,
+      notes: toText(data.notes),
+    };
   }
 }
 

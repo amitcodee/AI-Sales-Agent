@@ -1,5 +1,59 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-24 - First live deployment
+
+### Added
+- AI lead search takes the business categories in turn, one per location and run, so that none is left out
+- WhatsApp alerts through Twilio for meetings and urgent problems (Settings > Connections)
+- Fully automatic mode: one button that finds leads, writes, approves, sends and follows up without asking
+- Leads: import from CSV or Excel (.xlsx) with column matching, preview, contacts and a list of problem rows, and export to CSV
+- AI lead search: finds businesses and their email addresses on the web for the locations and business types in Settings > Leads. Works with Google Gemini, OpenAI, Anthropic Claude, Perplexity and OpenRouter, with a choice of model. An address counts only if it is really on the page the AI names
+- The same platform can write the emails and read the replies instead of Ollama
+- Settings > Connections: enter and test the SMTP and IMAP servers, alert addresses, AI keys and models in the dashboard. Passwords and keys are stored encrypted and never sent back to the browser
+
+### Fixed
+- A draft that still contains a placeholder such as "[Your Company]" can no longer be approved, not even by hand. The Approval Queue says what to edit, and automatic mode lists a missing company name under "Still needed"
+- Bounces and out-of-office answers were counted as replies, which made the reply rate look higher than it was
+- Disabled grey and red buttons looked clickable
+- Overlong email subjects are shortened
+- On a slow server the lead pipeline could outlast the time n8n waits and be reported as failed
+- Meeting alerts now show the time the client asked for
+- Emails claimed website problems the AI model had only guessed. They now mention only problems the system measured
+- Street names and page text such as "Belmont Ave" were saved as contact names
+- Small AI models left out fields, such as the body of an email. Ollama now enforces the exact answer format, and an unusable email is retried once
+- Drafts contained "[Our Company Name]": the model is now told the name from Settings > Company
+- Drafts were signed twice, once with "[Your Name]"
+- Weekdays in meeting requests were turned into the wrong date
+- The n8n workflows read their secret from environment variables, which current n8n versions block. They now use a Header Auth credential, so n8n needs no new variables and no restart
+
+## 2026-12-23 - Working pipeline (Session 2)
+
+### Fixed
+- Fresh Docker Compose installs could not be logged into: the seeded admin password hash matched no password. Affected databases are repaired on startup
+- The dashboard container proxied to a host name missing from docker-compose.yml
+- The n8n workflows used GET instead of POST and relied on endpoints and columns that did not exist
+- Nothing sent approved emails or scheduled follow-ups
+- Out-of-office replies ended a sequence; opt-outs found in replies were not enforced
+- Cancelled campaigns kept their approved email
+- Sending limits saved in Settings were ignored
+- Only one lead could be saved without a website, and leads with sent email could not be deleted
+- Encoded replies were stored undecoded, and replies already read in a mail client were missed
+- Dashboard: a wrong password showed "Session expired", the menu could not be reopened on desktop, load errors were hidden
+
+### Added
+- `services/pipeline.js`: all pipeline rules in one place, used by the dashboard and n8n
+- Dashboard: lead page, email editing, sending, inbox check, meeting confirmation, notifications, working settings, live workflow status
+- Lead discovery through OpenStreetMap, replacing a Google scraper that returned nothing
+- Bounce detection, threaded follow-ups, opt-out line, working hours
+- Automatic database migrations and an automated test suite
+
+### Security
+- The login page no longer shows default credentials. Production never falls back to a known password, JWT secret or webhook secret
+- All dependencies with known vulnerabilities were updated or replaced (`npm audit` is clean). `cheerio` gave way to `htmlparser2`
+- A malicious lead website can no longer freeze the backend with extreme nesting or very long words
+- Login attempts are limited, viewers are read-only, and lead websites cannot point at internal addresses
+
+
 ## 2026-12-17 - Initial Build (Session 1)
 
 ### Phase 1 - Project Audit

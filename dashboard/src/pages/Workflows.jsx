@@ -1,65 +1,75 @@
-import { Workflow, ExternalLink } from 'lucide-react';
+import { ExternalLink, Play } from 'lucide-react';
+import { useApi, useAction } from '../hooks/useApi';
+import api from '../utils/api';
+import ErrorBanner from '../components/ErrorBanner';
+import { dateTime, safeUrl } from '../utils/format';
 
-const workflows = [
-  { id: '01', name: 'Lead Discovery', trigger: 'Schedule (Daily)', desc: 'Discovers businesses from public sources' },
-  { id: '02', name: 'Lead Qualification', trigger: 'Webhook', desc: 'Scores and qualifies discovered leads' },
-  { id: '03', name: 'Business Website Research', trigger: 'Webhook', desc: 'Researches lead websites via Ollama' },
-  { id: '04', name: 'Email Discovery', trigger: 'Webhook', desc: 'Finds public business contact emails' },
-  { id: '05', name: 'Email Verification', trigger: 'Webhook', desc: 'Validates discovered emails (MX, DNS)' },
-  { id: '06', name: 'AI Email Generation', trigger: 'Webhook', desc: 'Generates personalized emails via Ollama' },
-  { id: '07', name: 'Email Approval', trigger: 'Webhook', desc: 'Processes email approvals' },
-  { id: '08', name: 'SMTP Email Sending', trigger: 'Webhook', desc: 'Sends approved emails via SMTP' },
-  { id: '09', name: 'Follow-up Scheduler', trigger: 'Schedule (Hourly)', desc: 'Checks and processes due follow-ups' },
-  { id: '10', name: 'IMAP Reply Detection', trigger: 'Schedule (5 min)', desc: 'Polls IMAP for new replies' },
-  { id: '11', name: 'Reply Classification', trigger: 'Webhook', desc: 'Classifies replies via Ollama AI' },
-  { id: '12', name: 'Meeting Detection', trigger: 'Webhook', desc: 'Detects meeting intent in replies' },
-  { id: '13', name: 'Meeting Confirmation', trigger: 'Webhook', desc: 'Processes meeting confirmations' },
-  { id: '14', name: 'Admin Notifications', trigger: 'Webhook', desc: 'Sends notifications to admin emails' },
-  { id: '15', name: 'CRM Synchronization', trigger: 'Schedule (15 min)', desc: 'Syncs workflow data to CRM database' },
-  { id: '16', name: 'Error Monitoring', trigger: 'Error Trigger', desc: 'Monitors and reports workflow errors' },
-  { id: '17', name: 'Daily Performance Report', trigger: 'Schedule (Daily)', desc: 'Generates daily performance summary' },
+// job: name in the API. record: name the backend logs runs under.
+const jobs = [
+  { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: 'Daily', desc: 'Finds businesses by AI web search or OpenStreetMap, using the locations in Settings > Leads' },
+  { file: '15', job: 'leads', record: 'lead_pipeline', name: 'Lead pipeline', every: '15 min', desc: 'Scores and researches new leads, finds contacts and drafts the first email' },
+  { file: '08', job: 'send-queue', record: 'send_queue', name: 'Send queue', every: '10 min', desc: 'Sends approved emails during working hours' },
+  { file: '09', job: 'followups', record: 'follow_ups', name: 'Follow-ups', every: 'Hourly', desc: 'Drafts follow-ups that are due' },
+  { file: '10', job: 'inbox', record: 'inbox', name: 'Reply inbox', every: '5 min', desc: 'Fetches and classifies replies, and detects meetings' },
+  { file: '17', job: 'report', record: 'daily_report', name: 'Daily report', every: '9 AM', desc: 'Emails a summary to the admins' },
 ];
 
+const outcome = (run) => {
+  if (!run) return 'Never run';
+  if (run.status === 'failed') return run.error_message;
+  if (run.output_data?.skipped) return `Skipped: ${run.output_data.skipped}`;
+  const errors = run.output_data?.errors?.length || 0;
+  return `${run.items_processed} processed${errors ? `, ${errors} with errors` : ''}`;
+};
+
 export default function Workflows() {
+  const { data, error, refetch } = useApi('/pipeline/status');
+  const { busy, run } = useAction();
+  const latest = Object.fromEntries((data?.latest || []).map(r => [r.workflow_name, r]));
+  const n8n = safeUrl(data?.n8nUrl);
+
+  const start = async (job) => {
+    await run(job.job, () => api.post(`/pipeline/jobs/${job.job}`), r => `${job.name}: ${r.skipped || `${r.processed} processed`}`);
+    refetch();
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold">Workflow Monitoring</h2>
-          <p className="text-sm text-gray-500">{workflows.length} n8n workflows configured</p>
+          <h2 className="text-2xl font-bold">Workflows</h2>
+          <p className="text-sm text-gray-500">n8n runs these on a schedule. You can also start them here.</p>
         </div>
-        <a href="https://n8n.sukeerat.com" target="_blank" rel="noopener noreferrer"
-          className="btn-secondary flex items-center gap-2 text-sm">
-          Open n8n <ExternalLink size={14} />
-        </a>
+        {n8n && <a href={n8n.href} target="_blank" rel="noopener noreferrer" className="btn-secondary inline-flex items-center gap-2">Open n8n <ExternalLink size={14} /></a>}
       </div>
+      <ErrorBanner error={error} onRetry={refetch} />
 
-      <div className="grid gap-3">
-        {workflows.map(w => (
-          <div key={w.id} className="card p-4 flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 bg-primary-50 dark:bg-primary-900/30 rounded-lg flex items-center justify-center">
-                <span className="text-sm font-bold text-primary-600">{w.id}</span>
-              </div>
-              <div>
-                <p className="font-medium text-sm">{w.name}</p>
-                <p className="text-xs text-gray-500">{w.desc}</p>
-              </div>
+      {jobs.map(job => {
+        const last = latest[job.record];
+        return (
+          <div key={job.job} className="card p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex-1 min-w-[220px]">
+              <p className="font-medium text-sm">{job.name} <span className="badge badge-blue ml-1">{job.every}</span></p>
+              <p className="text-xs text-gray-500">{job.desc} (workflow {job.file})</p>
+              <p className={`text-xs mt-1 ${last?.status === 'failed' ? 'text-red-600' : 'text-gray-400'}`}>
+                {outcome(last)}{last && `, ${dateTime(last.started_at)}`}
+              </p>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="badge badge-blue text-xs">{w.trigger}</span>
-              <span className="badge badge-gray text-xs">JSON Ready</span>
-            </div>
+            <button className="btn-secondary inline-flex items-center gap-2" disabled={busy !== null} onClick={() => start(job)}>
+              <Play size={14} /> {busy === job.job ? 'Running...' : 'Run now'}
+            </button>
           </div>
-        ))}
-      </div>
+        );
+      })}
 
-      <div className="card p-4">
-        <p className="text-sm text-gray-500">
-          Workflow JSON files are located in <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded">n8n/workflows/</code>.
-          Import them into your n8n instance at <a href="https://n8n.sukeerat.com" target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline">n8n.sukeerat.com</a> and configure credentials.
-        </p>
-      </div>
+      {data?.failures.length > 0 && (
+        <div className="card p-4">
+          <h3 className="text-sm font-semibold mb-2">Recent failures</h3>
+          {data.failures.map(f => (
+            <p key={f.id} className="text-xs py-1 text-gray-600 dark:text-gray-300">{dateTime(f.started_at)}, {f.workflow_name}: {f.error_message}</p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

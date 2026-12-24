@@ -2,7 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const emailVerifier = require('../services/email-verifier');
-const validator = require('validator');
+const pipeline = require('../services/pipeline');
 
 const router = express.Router();
 
@@ -42,34 +42,9 @@ router.get('/', authenticate, async (req, res, next) => {
 router.post('/', authenticate, async (req, res, next) => {
   try {
     const { contact_id, email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ error: 'email is required' });
-    }
-
-    const verification = await emailVerifier.verify(email);
-
-    let record = null;
-    if (contact_id) {
-      const result = await db.query(
-        `INSERT INTO email_verifications (contact_id, email, syntax_valid, domain_valid,
-          mx_found, mx_records, is_disposable, is_role_based, is_free_provider,
-          confidence_score, verification_method, error_message)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-        [contact_id, verification.email, verification.syntax_valid, verification.domain_valid,
-         verification.mx_found, JSON.stringify(verification.mx_records), verification.is_disposable,
-         verification.is_role_based, verification.is_free_provider, verification.confidence_score,
-         verification.verification_method, verification.error_message]
-      );
-      record = result.rows[0];
-
-      // Update contact status
-      const newStatus = verification.confidence_score >= 60 ? 'verified' :
-                        verification.confidence_score < 20 ? 'invalid' : 'discovered';
-      await db.query('UPDATE contacts SET status = $1 WHERE id = $2', [newStatus, contact_id]);
-    }
-
-    res.json({ verification, record });
+    if (contact_id) return res.json(await pipeline.verifyContact(contact_id));
+    if (!email) return res.status(400).json({ error: 'email or contact_id is required' });
+    res.json({ verification: await emailVerifier.verify(String(email)), record: null });
   } catch (err) {
     next(err);
   }

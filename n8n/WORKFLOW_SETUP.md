@@ -1,86 +1,51 @@
-# n8n Workflow Setup Instructions
+# n8n Setup
 
-## Prerequisites
-1. Access to your n8n instance at https://n8n.sukeerat.com
-2. PostgreSQL database running and initialized with the Sales Agent schema
-3. Backend API running and accessible from n8n
+The workflows only call the Sales Agent API. They need no database, SMTP, IMAP or Ollama credentials in n8n.
 
-## Step 1: Create Credentials in n8n
+If you imported an earlier version, delete those workflows first. They never worked and overlap with these.
 
-### PostgreSQL Credential
-- Name: `Sales Agent DB`
-- Host: Your PostgreSQL host
-- Port: 5432
-- Database: ai_sales_agent
-- User: sales_agent
-- Password: (your password)
+## 1. Credential and address
 
-### SMTP Credential
-- Name: `Sales Agent SMTP`
-- Host: Your SMTP host
-- Port: 587
-- User: Your SMTP username
-- Password: Your SMTP password
-- Secure: false (or true for port 465)
+Create one credential of type **Header Auth** in n8n, named `Sales Agent Webhook`:
 
-### IMAP Credential
-- Name: `Sales Agent IMAP`
-- Host: Your IMAP host
-- Port: 993
-- User: Your IMAP username
-- Password: Your IMAP password
-- Secure: true
+| Field | Value |
+|---|---|
+| Name | `X-Webhook-Secret` |
+| Value | Same as `N8N_WEBHOOK_SECRET` (or `WEBHOOK_SECRET`) of the backend |
 
-## Step 2: Set Environment Variables in n8n
+The workflows call `http://ai-sales-backend:3001`. That works when n8n shares a Docker network with the backend. Otherwise replace it in the files with the backend's public address before importing. No environment variables and no n8n restart are needed.
 
-Add these environment variables to your n8n instance:
-- `API_BASE_URL`: URL of the Sales Agent backend API (e.g., http://backend:3001)
-- `WEBHOOK_SECRET`: Same value as N8N_WEBHOOK_SECRET in your .env
-- `OLLAMA_BASE_URL`: URL of Ollama (e.g., http://localhost:11434)
-- `OLLAMA_MODEL`: Model name (e.g., mistral)
-- `SMTP_FROM_EMAIL`: Sender email address
-- `NOTIFY_EMAIL_1`: First admin notification email
-- `NOTIFY_EMAIL_2`: Second admin notification email
+## 2. Import
 
-## Step 3: Import Workflows
+Import the files from `n8n/workflows/` with "Import from File", and select the credential in the "Call Backend" node of 01, 08, 09, 10, 15, 16 and 17. These run on a schedule and drive the pipeline:
 
-1. Go to n8n > Workflows
-2. Click "Import from File" for each JSON file
-3. After import, update credential references:
-   - Replace `POSTGRES_CREDENTIAL_ID` with your PostgreSQL credential
-   - Replace `SMTP_CREDENTIAL_ID` with your SMTP credential
-   - Replace `IMAP_CREDENTIAL_ID` with your IMAP credential
-4. Test each workflow individually before activating
+| File | Runs | Does |
+|---|---|---|
+| 01 | Daily | Imports new leads (does nothing until enabled in Settings > Leads) |
+| 15 | Every 15 min | Takes up to 5 leads from new to drafted email |
+| 08 | Every 10 min | Sends approved emails |
+| 09 | Hourly | Drafts due follow-ups |
+| 10 | Every 5 min | Reads and classifies replies |
+| 17 | 9 AM, n8n's time zone | Emails the daily report |
 
-## Workflow Import Order (recommended)
+16 reports failures: select it as the error workflow in the settings of each workflow above.
 
-1. 15-crm-synchronization.json (background sync)
-2. 16-error-monitoring.json (error handling)
-3. 14-admin-notifications.json (notifications)
-4. 01-lead-discovery.json
-5. 02-lead-qualification.json
-6. 03-business-research.json
-7. 04-email-discovery.json
-8. 05-email-verification.json
-9. 06-ai-email-generation.json
-10. 07-email-approval.json
-11. 08-smtp-email-sending.json
-12. 09-follow-up-scheduler.json
-13. 10-imap-reply-detection.json
-14. 11-reply-classification.json
-15. 12-meeting-detection.json
-16. 13-meeting-confirmation.json
-17. 17-daily-performance-report.json
+02 to 07 and 11 to 14 are optional. Each exposes a single step as an n8n webhook, for your own automations. Callers must send the secret in an `X-Webhook-Secret` header:
 
-## Step 4: Activate Workflows
+| File | Path | Body |
+|---|---|---|
+| 02, 03, 04, 05 | `qualify-lead`, `research-lead`, `discover-emails`, `verify-emails` | `lead_id` |
+| 06 | `generate-email` | `contact_id`, or `campaign_id` with `email_type` |
+| 07 | `approve-email` | `message_id`. This approves the email for sending |
+| 11, 12 | `classify-reply`, `detect-meeting` | `reply_id` |
+| 13 | `meeting-confirmation` | `meeting_id`, `status`, `confirmed_date`, `meeting_link` |
+| 14 | `notify-admin` | `type`, `title`, `body` |
 
-Start with utility workflows first, then enable pipeline workflows one at a time.
-Test with controlled data before enabling automatic discovery.
+## 3. Turn on, in this order
 
-## Important Notes
+1. Run 10 and 17 by hand and check the result on the dashboard's Workflows page.
+2. Activate 10, 15 and 16. Review the first drafts in the approval queue.
+3. Activate 08 and 09 once you are happy with them. **From then on, anything you approve is really sent.**
+4. Activate 01 last.
 
-- NEVER activate lead discovery with high volume before testing
-- Start with manual_approval mode (auto_send_enabled = false)
-- Monitor the Error Monitoring workflow for issues
-- Check workflow execution logs in n8n regularly
-- The Daily Performance Report runs at 9 AM server time
+Leave "Send without approval" off until you trust the drafts.

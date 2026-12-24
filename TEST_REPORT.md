@@ -1,64 +1,30 @@
-# TEST REPORT - AI Sales Agent
+# Test Report
 
-## Infrastructure Tests
-| Test | Status | Result |
-|------|--------|--------|
-| Backend starts | PASSED | Runs on port 3001, handles missing DB gracefully |
-| Health endpoint | PASSED | Returns {"status":"degraded"} without DB |
-| Dashboard builds | PASSED | Vite build completes in ~13s |
-| Dashboard dev server | PASSED | Starts on port 5173 |
-| All workflow JSONs valid | PASSED | 17/17 parse successfully |
+Last run: 2026-12-24, Windows 11, Node 22.
 
-## Unit Tests (require PostgreSQL)
-| Category | Passed | Failed | Skipped | Total |
-|----------|--------|--------|---------|-------|
-| Database | 0 | 0 | 5 | 5 |
-| Backend API | 0 | 0 | 16 | 16 |
-| Email Verifier | 0 | 0 | 3 | 3 |
-| AI Integration | 0 | 0 | 5 | 5 |
+## Automated (`cd backend && npm test`): 48 of 48 pass
 
-## End-to-End Test Checklist
-| Test | Status | Blocker |
-|------|--------|---------|
-| TEST 1: Discover sample business -> PostgreSQL | BLOCKED | Need PostgreSQL |
-| TEST 2: Research website + store evidence | BLOCKED | Need PostgreSQL + Ollama |
-| TEST 3: Discover public business email | BLOCKED | Need PostgreSQL |
-| TEST 4: Validate email + confidence | BLOCKED | Need PostgreSQL |
-| TEST 5: Generate personalised email | BLOCKED | Need PostgreSQL + Ollama |
-| TEST 6: Display in approval queue | BLOCKED | Need PostgreSQL |
-| TEST 7: Approve + send via SMTP | BLOCKED | Need PostgreSQL + SMTP |
-| TEST 8: Schedule follow-up | BLOCKED | Need PostgreSQL |
-| TEST 9: Receive test reply via IMAP | BLOCKED | Need PostgreSQL + IMAP |
-| TEST 10: Stop pending follow-up | BLOCKED | Need PostgreSQL |
-| TEST 11: Detect simulated meeting request | BLOCKED | Need PostgreSQL + Ollama |
-| TEST 12: Notify both admin emails | BLOCKED | Need SMTP credentials |
-| TEST 13: Display complete history in CRM | BLOCKED | Need PostgreSQL |
-| TEST 14: Security, auth, duplicate prevention | BLOCKED | Need PostgreSQL |
+Real PostgreSQL, HTTP API and SMTP conversation. Simulated AI model, DNS and lead website.
 
-## To Unblock Tests
+| File | Covers |
+|---|---|
+| `api.test.js` | Login and lockout, roles, lead validation and duplicates, every list endpoint, meetings, startup and admin repair |
+| `pipeline.test.js` | New lead to sent email, no double sends, follow-ups, replies, out-of-office, opt-outs, bounces, limits, auto-send, discovery, reports |
+| `services.test.js` | robots.txt, blocking of internal addresses, scraping, hostile web pages, email verification, MIME parsing, scoring |
+| `n8n.test.js` | All 17 workflows are connected and call endpoints that exist |
 
-1. **Install PostgreSQL** locally or via Docker:
-   ```
-   docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=changeme -e POSTGRES_DB=ai_sales_agent -e POSTGRES_USER=sales_agent postgres:16-alpine
-   ```
+## One-off checks
 
-2. **Update .env** with PostgreSQL credentials
+| Check | Result |
+|---|---|
+| Reading replies from a real IMAP server (GreenMail) | Passed |
+| Full flow through the built dashboard in Chrome | Passed, no script errors |
+| Upgrade of a database created by the previous version, in production mode | Passed |
 
-3. **Initialize database**:
-   ```
-   cd backend && npm run db:init
-   ```
+## Not tested
 
-4. **Install and start Ollama**:
-   ```
-   # Download from https://ollama.ai
-   ollama pull mistral
-   ```
-
-5. **Configure SMTP/IMAP** in .env
-
-6. **Run backend**: `cd backend && npm run dev`
-
-7. **Run dashboard**: `cd dashboard && npm run dev`
-
-8. **Run tests**: All 14 end-to-end tests can then be executed manually through the dashboard and API.
+- Quality of what a real Ollama model writes (Ollama is not installed here)
+- Your SMTP and IMAP provider
+- The Docker images and compose file (Docker is not installed here)
+- The workflows inside a running n8n
+- A live OpenStreetMap search

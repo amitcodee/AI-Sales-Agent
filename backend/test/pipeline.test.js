@@ -1,0 +1,509 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { setup } = require('./helpers');
+
+let t;
+const EMAIL = { subject: 'Quick idea', body: 'Your site has no mobile layout.\n\nBest regards,\n[Your Name]' };
+const RESEARCH = { summary: 'Makes chairs', pain_points: ['Old site'], opportunities: 'Redesign', website_issues: ['Bad menu'] };
+const setSetting = (key, value) => t.call('PUT', `/settings/${key}`, { value });
+const get = (table, id) => t.one(`SELECT * FROM ${table} WHERE id = $1`, [id]);
+
+// A contact whose first email was sent.
+let n = 0;
+const sentCampaign = async () => {
+  n++;
+  const lead = (await t.call('POST', '/leads', { company_name: `Co ${n}` })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `p${n}@co${n}.test`, full_name: 'Pat Doe' })).body.contact;
+  t.ai.replies.push(EMAIL);
+  const { message } = (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body;
+  await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+  const sent = await t.call('POST', `/pipeline/messages/${message.id}/send`);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  return { lead, contact, message: await get('email_messages', message.id), campaign: message.campaign_id };
+};
+const reply = async (c, body, extra = {}) => (await t.hook('reply', {
+  from_email: c.contact.email, in_reply_to: c.message.message_id, subject: 'Re: Quick idea', body_text: body,
+  imap_message_id: `<${Math.random()}@co.test>`, ...extra,
+})).body.reply;
+const followUps = async (c) => (await t.db.query(
+  'SELECT status, cancel_reason FROM follow_up_schedules WHERE campaign_id = $1 ORDER BY email_type', [c.campaign])).rows;
+
+test.before(async () => {
+  t = await setup('test_pipeline');
+  await t.login();
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] });
+});
+test.after(() => t.teardown());
+
+test('new lead to sent email, with approval in between', async () => {
+  t.site.pages = {
+    '/robots.txt': 'User-agent: *\nDisallow: /team',
+    '/': '<title>Chairs</title><h1>Chairs</h1><p>We make chairs</p>',
+    '/contact': '<p>Mary Jones</p><p>mary@chairs.test</p><p>info@chairs.test</p>',
+    '/team': 'secret@chairs.test',
+  };
+  await t.hook('leads', { company_name: 'Chairs', website: t.siteUrl, industry: 'Furniture', location_city: 'Berlin', source: 'directory' });
+  await setSetting('company_info', { name: 'Seller Ltd' });
+  t.ai.replies.push(`Sure! Here it is: ${JSON.stringify(RESEARCH)}`, EMAIL);
+  const run = await t.hook('run-pipeline');
+  assert.deepEqual(run.body, { processed: 1, drafted: 1, errors: [] });
+  assert.ok(!t.site.hits.includes('/team'), 'robots.txt respected');
+
+  const research = await t.one('SELECT * FROM research');
+  assert.deepEqual(research.opportunities, ['Redesign']);
+  assert.ok(research.mobile_issues.includes('Homepage has no mobile viewport tag'));
+
+  const [draft] = (await t.call('GET', '/campaigns/queue/approval')).body.campaigns;
+  assert.equal(draft.contact_email, 'mary@chairs.test', 'named person preferred over info@');
+  assert.match(t.ai.prompts.at(-1), /Our Company: Seller Ltd/);
+  assert.match(t.ai.prompts.at(-1), /Measured problems on their website: [^\n]*Homepage has no mobile viewport tag/);
+  assert.doesNotMatch(t.ai.prompts.at(-1), /Old site|Redesign|Bad menu/, 'guesses of the model stay out of emails');
+  assert.ok(!research.website_issues.includes('Bad menu'));
+  assert.match(draft.body, /^Your site has no mobile layout\.\n\nBest regards,\nSam Seller\nSeller Ltd\n\nIf you would rather not hear/);
+
+  assert.equal((await t.hook('send-email', { message_id: draft.message_id })).status, 409, 'unapproved');
+  assert.equal((await t.hook('send-queue')).body.processed, 0);
+  await t.call('PUT', `/messages/${draft.message_id}`, { subject: 'Edited subject' });
+  await t.call('POST', `/pipeline/messages/${draft.message_id}/approve`);
+  assert.equal((await t.hook('send-queue')).body.processed, 1);
+
+  const mail = t.mail.sent.at(-1);
+  assert.equal(mail.subject, 'Edited subject');
+  assert.equal(mail.to.text, 'mary@chairs.test');
+  assert.equal((await get('leads', draft.lead_id)).status, 'contacted');
+  assert.equal((await t.one("SELECT COUNT(*)::int n FROM follow_up_schedules WHERE status = 'scheduled'")).n, 3);
+  assert.equal((await t.hook('run-pipeline')).body.processed, 0, 'lead is not processed twice');
+});
+
+test('racing senders deliver once', async () => {
+  const c = await sentCampaign();
+  await t.db.query("UPDATE email_messages SET status = 'approved', sent_at = NULL WHERE id = $1", [c.message.id]);
+  const before = t.mail.sent.length;
+  const results = await Promise.all([1, 2, 3].map(() => t.hook('send-email', { message_id: c.message.id })));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409]);
+  assert.equal(t.mail.sent.length, before + 1);
+});
+
+test('follow-ups go one at a time, in thread, after approval', async () => {
+  const c = await sentCampaign();
+  await t.db.query("UPDATE follow_up_schedules SET scheduled_date = NOW() - INTERVAL '1 day' WHERE campaign_id = $1", [c.campaign]);
+  assert.equal((await t.hook('process-followups')).body.processed, 0, 'too soon after the first email');
+  await t.db.query("UPDATE email_messages SET sent_at = NOW() - INTERVAL '5 days' WHERE id = $1", [c.message.id]);
+  t.ai.replies.push({ subject: 'something else', body: 'Bump' });
+  assert.equal((await t.hook('process-followups')).body.processed, 1);
+  assert.equal((await t.hook('process-followups')).body.processed, 0, 'second waits for the first');
+  const draft = await t.one("SELECT * FROM email_messages WHERE campaign_id = $1 AND email_type = 'follow_up_1'", [c.campaign]);
+  assert.equal(draft.status, 'pending_approval');
+  await t.call('POST', `/pipeline/messages/${draft.id}/approve`);
+  await t.call('POST', `/pipeline/messages/${draft.id}/send`);
+  const mail = t.mail.sent.at(-1);
+  assert.equal(mail.subject, 'Re: Quick idea');
+  assert.equal(mail.inReplyTo, c.message.message_id);
+  assert.deepEqual((await followUps(c)).map((f) => f.status), ['sent', 'scheduled', 'scheduled']);
+});
+
+test('a reply stops the sequence and a meeting request is recorded', async () => {
+  const c = await sentCampaign();
+  const r = await reply(c, 'Happy to talk Tuesday');
+  assert.ok((await followUps(c)).every((f) => f.status === 'cancelled'));
+  assert.equal((await get('leads', c.lead.id)).status, 'replied');
+  t.ai.replies.push({ classification: 'Meeting Request', sentiment: 'positive', summary: 'Wants a call' },
+    { has_meeting: true, status: 'confirmed', proposed_dates: ['2027-01-05T10:00:00Z'], meeting_link: 'javascript:x' });
+  const { reply: done, meeting } = (await t.hook('classify-reply', { reply_id: r.id })).body;
+  assert.equal(done.classification, 'meeting_request');
+  assert.equal(meeting.status, 'proposed', 'the AI never confirms');
+  assert.equal(meeting.meeting_link, null);
+  const subjects = t.mail.sent.filter((m) => m.to.text.includes('boss@')).map((m) => m.subject).join();
+  assert.match(subjects, /Positive Reply from Co/);
+  assert.match(subjects, /Meeting Request/);
+});
+
+test('out-of-office does not end the sequence', async () => {
+  const byHeader = await sentCampaign();
+  await reply(byHeader, 'Away', { is_auto_reply: true });
+  assert.ok((await followUps(byHeader)).every((f) => f.status === 'scheduled'));
+
+  const byAi = await sentCampaign();
+  const r = await reply(byAi, 'I am on holiday');
+  t.ai.replies.push({ classification: 'out_of_office', sentiment: 'neutral' });
+  await t.hook('classify-reply', { reply_id: r.id });
+  assert.ok((await followUps(byAi)).every((f) => f.status === 'scheduled'));
+  assert.equal((await get('email_campaigns', byAi.campaign)).status, 'sent');
+});
+
+test('opt-outs work while the AI is down and block all further email', async () => {
+  const c = await sentCampaign();
+  const r = await reply(c, 'Please remove me from your list');
+  t.ai.down = true;
+  const res = await t.hook('classify-reply', { reply_id: r.id });
+  t.ai.down = false;
+  assert.equal(res.body.reply.classification, 'unsubscribe');
+  assert.equal((await get('contacts', c.contact.id)).status, 'unsubscribed');
+  assert.equal((await t.call('POST', `/pipeline/contacts/${c.contact.id}/draft`)).status, 409);
+  assert.equal((await t.call('POST', '/contacts', { lead_id: c.lead.id, email: c.contact.email.toUpperCase() })).status, 409);
+});
+
+test('bounces suppress the address, whether at send time or later', async () => {
+  const late = await sentCampaign();
+  await t.hook('reply', { from_email: 'mailer-daemon@mx.test', is_bounce: true, is_hard_bounce: true, bounced_ids: [late.message.message_id] });
+  assert.equal((await get('contacts', late.contact.id)).status, 'bounced');
+  assert.ok((await followUps(late)).every((f) => f.status === 'cancelled'));
+
+  const c = await sentCampaign();
+  await t.db.query("UPDATE email_messages SET status = 'approved', sent_at = NULL WHERE id = $1", [c.message.id]);
+  t.mail.reject = c.contact.email;
+  assert.equal((await t.hook('send-email', { message_id: c.message.id })).status, 502);
+  t.mail.reject = null;
+  assert.equal((await get('email_messages', c.message.id)).status, 'bounced');
+  assert.equal((await t.one('SELECT reason FROM email_suppressions WHERE email = $1', [c.contact.email])).reason, 'bounce_hard');
+});
+
+test('limits saved in Settings apply, and blocked messages stay approved', async () => {
+  const c = await sentCampaign();
+  await t.db.query("UPDATE email_messages SET status = 'approved', sent_at = NULL WHERE id = $1", [c.message.id]);
+  await setSetting('daily_email_limit', 1);
+  const res = await t.hook('send-email', { message_id: c.message.id });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /Daily email limit \(1\)/);
+  assert.equal((await get('email_messages', c.message.id)).status, 'approved');
+  await setSetting('daily_email_limit', 500);
+  await setSetting('working_hours', { start: '00:00', end: '00:00', timezone: 'UTC' });
+  assert.equal((await t.hook('send-queue')).body.skipped, 'outside working hours');
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] });
+});
+
+test('cancelling a campaign withdraws its approved email', async () => {
+  const c = await sentCampaign();
+  await t.db.query("UPDATE email_messages SET status = 'approved' WHERE id = $1", [c.message.id]);
+  await t.call('PUT', `/campaigns/${c.campaign}/cancel`);
+  assert.equal((await get('email_messages', c.message.id)).status, 'cancelled');
+});
+
+test('auto-send approves clean drafts but not ones with placeholders', async () => {
+  await setSetting('auto_send_enabled', true);
+  const statuses = [];
+  for (const body of ['All good', 'Hi, I am [Your Name]']) {
+    const lead = (await t.call('POST', '/leads', { company_name: 'Auto' })).body.lead;
+    const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `a${statuses.length}@auto.test` })).body.contact;
+    t.ai.replies.push({ subject: 'S', body });
+    statuses.push((await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body.message.status);
+  }
+  await setSetting('auto_send_enabled', false);
+  assert.deepEqual(statuses, ['approved', 'pending_approval']);
+});
+
+test('a draft with a placeholder cannot be approved by hand until it is edited', async () => {
+  n++;
+  const lead = (await t.call('POST', '/leads', { company_name: `Hand ${n}` })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `h${n}@hand${n}.test` })).body.contact;
+  t.ai.replies.push({ subject: 'S', body: 'At [Your Company] we build sites.' }, { subject: 'S', body: 'At [Your Company] we build sites.' });
+  const { message } = (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body;
+  assert.equal(message.status, 'pending_approval');
+  const refused = await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /\[Your Company\]/);
+  assert.equal((await get('email_messages', message.id)).status, 'pending_approval');
+
+  await t.call('PUT', `/messages/${message.id}`, { subject: 'S', body: 'We build sites.' });
+  assert.equal((await t.call('POST', `/pipeline/messages/${message.id}/approve`)).status, 200);
+});
+
+test('automatic mode asks for the company name, and bounces are not counted as replies', async () => {
+  await setSetting('company_info', { name: '', services: ['Websites'] });
+  assert.ok((await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
+  await setSetting('company_info', { name: 'Acme Web', services: ['Websites'] });
+  assert.ok(!(await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
+
+  const before = Number((await t.call('GET', '/analytics/overview')).body.stats.total_replies);
+  await t.db.query("INSERT INTO replies (from_email, classification, received_at) VALUES ('mailer-daemon@x.test', 'bounce', NOW()), ('away@x.test', 'out_of_office', NOW()), ('pat@x.test', 'interested', NOW())");
+  const after = Number((await t.call('GET', '/analytics/overview')).body.stats.total_replies);
+  assert.equal(after - before, 1);
+});
+
+test('unusable AI output is an error, not an empty email', async () => {
+  const lead = (await t.call('POST', '/leads', { company_name: 'Bad AI' })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: 'x@badai.test' })).body.contact;
+  t.ai.replies.push('I cannot { do } that', { subject: 'No body' });
+  assert.equal((await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).status, 502);
+  assert.equal(await t.one('SELECT 1 FROM email_campaigns WHERE contact_id = $1', [contact.id]), undefined);
+});
+
+test('leads with sent email can be deleted, and still count toward limits', async () => {
+  const c = await sentCampaign();
+  const log = () => t.one('SELECT COUNT(*)::int n FROM email_send_log');
+  const { n: before } = await log();
+  assert.equal((await t.call('DELETE', `/leads/${c.lead.id}`)).status, 200);
+  assert.equal((await log()).n, before);
+});
+
+test('discovery is off by default and imports from OpenStreetMap when on', async () => {
+  assert.match((await t.hook('discover')).body.skipped, /turned off/);
+  await setSetting('lead_discovery_config', { enabled: true, areas: ['Berlin'], categories: ['shop=furniture'], limit: 5 });
+  t.site.pages['/overpass'] = JSON.stringify({ elements: [
+    { type: 'node', id: 1, tags: { name: 'Sofa Haus', website: 'https://sofa.test', shop: 'furniture' } },
+    { type: 'node', id: 2, tags: { name: 'No site', shop: 'furniture' } }] });
+  assert.equal((await t.hook('discover')).body.created, 1);
+  assert.equal((await t.hook('discover')).body.duplicates, 1);
+  assert.equal((await t.one("SELECT location_city FROM leads WHERE company_name = 'Sofa Haus'")).location_city, 'Berlin');
+});
+
+test('AI platforms: each request format, key check and answer', async () => {
+  const http = require('http');
+  const { PROVIDERS, ask } = require('../src/services/ai-providers');
+  const config = require('../src/config/env');
+  const seen = [];
+  const paused = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : null;
+    seen.push({ url: req.url, headers: req.headers, body });
+    const json = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    const key = req.headers['x-api-key'] || req.headers['x-goog-api-key'] || req.headers.authorization?.replace('Bearer ', '');
+    if (key !== 'good') return json({ error: { type: 'authentication_error', message: 'bad key' } }, 401);
+    if (req.method === 'GET') {
+      if (req.url.startsWith('/v1beta')) return json({ models: [{ name: 'models/gemini-x', supportedGenerationMethods: ['generateContent'] }, { name: 'models/embedding-1' }] });
+      return json({ data: [{ id: 'gpt-x' }, { id: 'text-embedding-3' }], has_more: false });
+    }
+    if (req.url === '/v1beta/interactions') return json({ steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text: 'answer' }] }] });
+    if (req.url === '/v1/messages') {
+      if (paused.push(1) === 1) return json({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'looking' }] });
+      return json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'answer' }] });
+    }
+    json({ status: 'completed', output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'answer' }] }] });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const bases = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, p.base]));
+  try {
+    for (const [id, provider] of Object.entries(PROVIDERS)) {
+      provider.base = `http://127.0.0.1:${server.address().port}`;
+      const models = (key) => t.call('POST', '/settings/connections/ai/models', { provider: id, key });
+      assert.equal((await models('wrong')).status, 502, id);
+      assert.ok((await models('good')).body.models.length > 0, id);
+      const saved = await t.call('PUT', '/settings/connections/ai', { provider: id, key: 'good', model: 'm1' });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.body.ai.providers.find((p) => p.id === id).has_key, true);
+      assert.ok(!JSON.stringify(saved.body).includes('"good"'));
+      assert.deepEqual(await ask({ system: 's', prompt: 'p', search: true }), { text: 'answer', model: 'm1' }, id);
+      assert.equal(seen.at(-1).body.model, 'm1');
+      assert.equal(seen.at(-1).body.tools.length, 1);
+      await ask({ system: 's', prompt: 'p' });
+      assert.equal(seen.at(-1).body.tools, undefined);
+    }
+    assert.equal(Object.keys(config.ai.keys).length, 5);
+    // Without a key it is off; the other keys stay.
+    const off = (await t.call('PUT', '/settings/connections/ai', { provider: 'openai', remove_key: true })).body.ai;
+    assert.equal(off.provider, '');
+    assert.equal(off.providers.filter((p) => p.has_key).length, 4);
+    assert.equal((await t.call('PUT', '/settings/connections/ai', { provider: 'openai' })).status, 400);
+    assert.equal((await t.call('PUT', '/settings/connections/ai', { provider: 'nope', key: 'x' })).status, 400);
+  } finally {
+    for (const [id, base] of Object.entries(bases)) PROVIDERS[id].base = base;
+    server.close();
+  }
+});
+
+test('AI discovery: from a location to a sent email, without invented addresses', async () => {
+  const { PROVIDERS } = require('../src/services/ai-providers');
+  const original = PROVIDERS.openai.ask;
+  const prompts = [];
+  const site = t.siteUrl;
+  t.site.pages['/'] = '<title>Holz</title><p>Tables made in Munich</p>';
+  t.site.pages['/kontakt'] = '<p>Write to anna@holz.test</p>';
+  const list = { businesses: [
+    { company_name: 'Holz Real', website: site, industry: 'furniture', city: 'Munich', country: 'Germany', email: 'anna@holz.test', email_source_url: `${site}/kontakt` },
+    { company_name: 'Invented Mail', website: 'https://invented.test', email: 'ceo@invented.test', email_source_url: `${site}/kontakt` },
+    { company_name: 'Only Facebook', website: 'https://www.facebook.com/x' },
+    { company_name: '' }, null] };
+  PROVIDERS.openai.ask = async (_id, options) => {
+    prompts.push(options);
+    if (options.search) {
+      if (options.prompt.includes('Location: Nowhere')) throw new Error('search failed');
+      return `Here you go:\n${JSON.stringify(list)}`;
+    }
+    return JSON.stringify(options.prompt.startsWith('Analyze')
+      ? { summary: 'Makes tables' } : { subject: 'Your tables', body: 'Hello Anna, nice tables.' });
+  };
+  await t.db.query('DELETE FROM leads WHERE website LIKE $1', [`${site}%`]);
+  await t.call('PUT', '/settings/connections/ai', { provider: 'openai', key: 'k', writing: true });
+  await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['Nowhere', 'Munich'], businesses: ['furniture shops'], limit: 5 });
+  await setSetting('auto_send_enabled', true);
+  await setSetting('target_industries', []);
+  await setSetting('target_locations', []);
+  try {
+    const { status, body } = await t.hook('discover');
+    assert.equal(status, 200);
+    assert.equal(body.created, 2);
+    assert.equal(body.emails, 1);
+    assert.equal(body.errors.length, 1);
+    assert.equal(await t.one("SELECT 1 FROM contacts WHERE email = 'ceo@invented.test'"), undefined);
+
+    const lead = await t.one("SELECT * FROM leads WHERE company_name = 'Holz Real'");
+    const run = await t.call('POST', `/pipeline/leads/${lead.id}/run`);
+    assert.equal(run.body.message.status, 'approved');
+    assert.equal(run.body.message.to_email, 'anna@holz.test');
+    const before = t.mail.sent.length;
+    assert.equal((await t.call('POST', `/pipeline/messages/${run.body.message.id}/send`)).status, 200);
+    assert.ok(t.mail.sent.slice(before).some((m) => m.to.text === 'anna@holz.test'));
+
+    // The next run names what we have, so that it is not paid for twice.
+    await t.hook('discover');
+    assert.ok(prompts.filter((p) => p.search).at(-1).prompt.includes(site));
+
+    await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['Nowhere'], businesses: ['x'], limit: 5 });
+    assert.equal((await t.hook('discover')).status, 500);
+  } finally {
+    PROVIDERS.openai.ask = original;
+    await t.call('PUT', '/settings/connections/ai', { provider: 'openai', remove_key: true });
+    await setSetting('auto_send_enabled', false);
+  }
+});
+
+test('daily report and workflow failures reach both admins', async () => {
+  await t.hook('daily-report');
+  assert.match(t.mail.sent.at(-1).to.text, /boss@seller.test, ops@seller.test/);
+  await t.hook('notify-admin', { type: 'workflow_failure', payload: { workflow_name: '08', error_message: "it's broken" } });
+  assert.equal((await t.call('GET', '/pipeline/status')).body.failures[0].error_message, "it's broken");
+  assert.equal((await t.hook('notify-admin', { type: 'bogus' })).status, 400);
+});
+
+test('a greeting without a name has no placeholder', async () => {
+  const ollama = require('../src/services/ollama');
+  for (const greeting of ['Hi [Business Owner],', 'Dear Business Owner,', 'hello [Name]']) {
+    t.ai.replies.push({ subject: 'S', body: `${greeting}\n\nText for you.` });
+    assert.equal((await ollama.generateColdEmail({ companyName: 'X' })).body, 'Hello,\n\nText for you.', greeting);
+  }
+  t.ai.replies.push({ subject: 'S', body: 'Hi Jane,\n\nText for you.' });
+  assert.match((await ollama.generateColdEmail({ companyName: 'X', contactName: 'Jane' })).body, /^Hi Jane,/);
+});
+
+test('fully automatic approves what waits, except unfinished drafts, and can be turned off', async () => {
+  const draft = async (body) => {
+    n++;
+    const lead = (await t.call('POST', '/leads', { company_name: `Auto ${n}` })).body.lead;
+    const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `a${n}@auto${n}.test` })).body.contact;
+    t.ai.replies.push(...body.map((text) => ({ subject: 'Hi', body: text })));
+    return (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body.message;
+  };
+  await setSetting('lead_discovery_config', { enabled: false, areas: ['Austin'] });
+  const good = await draft(['Hello, a finished text.']);
+  const bad = await draft(['Ask [Name] please.', 'Ask [Name] again.']);
+  assert.equal(good.status, 'pending_approval');
+
+  assert.equal((await t.call('PUT', '/pipeline/automatic', { enabled: 'yes' })).status, 400);
+  const on = (await t.call('PUT', '/pipeline/automatic', { enabled: true })).body;
+  assert.equal(on.enabled, true);
+  assert.equal((await get('email_messages', good.id)).status, 'approved');
+  assert.equal((await get('email_messages', bad.id)).status, 'pending_approval');
+  assert.equal((await t.one("SELECT value FROM settings WHERE key = 'lead_discovery_config'")).value.enabled, true);
+  assert.equal((await draft(['Ask [Name] please.', 'Hello, second try is fine.'])).status, 'approved');
+
+  assert.equal((await t.call('PUT', '/pipeline/automatic', { enabled: false })).body.enabled, false);
+  assert.equal((await draft(['Hello, one more.'])).status, 'pending_approval');
+});
+
+test('meetings and problems reach WhatsApp, and the email says when they do not', async () => {
+  const http = require('http');
+  const config = require('../src/config/env');
+  const whatsapp = require('../src/services/whatsapp');
+  const calls = [];
+  let final = { status: 'delivered' };
+  const twilio = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push({ url: req.url, auth: req.headers.authorization, form: Object.fromEntries(new URLSearchParams(body)) });
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.method === 'POST' ? { sid: 'SM1', status: 'queued' } : { sid: 'SM1', ...final }));
+  });
+  await new Promise((resolve) => twilio.listen(0, '127.0.0.1', resolve));
+  const url = config.twilioUrl;
+  config.twilioUrl = `http://127.0.0.1:${twilio.address().port}`;
+  const accountSid = `AC${'a'.repeat(32)}`;
+  const put = (body) => t.call('PUT', '/settings/connections/whatsapp', body);
+  const posts = () => calls.filter((c) => c.form.To);
+  const notifications = require('../src/services/notification');
+  const meeting = { id: null, contact_name: 'Jane', contact_email: 'j@x.test', company_name: 'X Co', confirmed_date: '2027-01-05' };
+  try {
+    assert.equal((await put({ to: '7710000000' })).status, 400, 'country code needed');
+    // The number can be saved first; nothing is sent until the account is complete.
+    assert.equal((await put({ to: '+91 77100 00000', from: 'whatsapp:+14155238886' })).body.whatsapp.to, '+917710000000');
+    await notifications.notifyMeetingConfirmed(meeting);
+    assert.equal(posts().length, 0);
+
+    const saved = await put({ to: '+917710000000', from: '+14155238886', accountSid, password: 'tw-token' });
+    assert.equal(saved.body.whatsapp.has_password, true);
+    assert.ok(!JSON.stringify(saved.body).includes('tw-token'));
+    assert.ok(!JSON.stringify(await t.one("SELECT value FROM settings WHERE key = 'connections'")).includes('tw-token'));
+
+    await notifications.notifyMeetingConfirmed(meeting);
+    assert.equal(posts().length, 1);
+    assert.equal(posts()[0].form.To, 'whatsapp:+917710000000');
+    assert.match(posts()[0].form.Body, /Meeting Confirmed: X Co/);
+    assert.equal(posts()[0].auth, `Basic ${Buffer.from(`${accountSid}:tw-token`).toString('base64')}`);
+    await notifications.notifyBounce({ to_email: 'a@b.test', subject: 'S' }, 'gone');
+    assert.equal(posts().length, 1, 'bounces stay in the email');
+
+    await notifications.notifyMeetingRequest({ ...meeting, proposed_dates: ['2026-12-29'], time_zone: 'Central time', notes: 'Call at 2 pm' });
+    assert.match(posts().at(-1).form.Body, /Call at 2 pm[\s\S]*Proposed: 2026-12-29 Central time/);
+    calls.pop();
+    calls.splice(calls.findLastIndex((c) => c.form.To), 1);
+
+    // Problems: one message an hour.
+    await t.db.query("DELETE FROM notifications WHERE type = 'workflow_failure'");
+    await notifications.notifyError('workflow', 'down');
+    await notifications.notifyError('workflow', 'down');
+    assert.equal(posts().length, 2);
+
+    // A late failure is reported in the email, with a template if one is set.
+    final = { status: 'undelivered', error_code: 63015 };
+    assert.equal((await put({ ...saved.body.whatsapp, password: '', contentSid: `HX${'b'.repeat(32)}` })).status, 200);
+    await notifications.notifyMeetingConfirmed(meeting);
+    const variables = JSON.parse(posts().at(-1).form.ContentVariables);
+    assert.match(variables[1], /X Co/);
+    assert.ok(!variables[2].includes('\n') && posts().at(-1).form.Body === undefined);
+    assert.match(t.mail.sent.at(-1).text, /did not reach your WhatsApp.*join/s);
+    assert.match((await t.call('POST', '/integrations/test/whatsapp')).body.error, /join/);
+  } finally {
+    await put({});
+    config.twilioUrl = url;
+    twilio.closeAllConnections();
+    twilio.close();
+  }
+  assert.equal(whatsapp.isReady(), false);
+});
+
+test('AI search gives every place every business category in turn', async () => {
+  const aiDiscovery = require('../src/services/ai-discovery');
+  const original = aiDiscovery.search;
+  const seen = [];
+  aiDiscovery.search = async ({ area, businesses }) => { seen.push(`${area}:${businesses.join('|')}`); return []; };
+  try {
+    await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['A', 'B'], businesses: ['x', 'y', 'z'], limit: 5 });
+    for (let run = 0; run < 3; run++) assert.equal((await t.call('POST', '/pipeline/jobs/discovery')).status, 200);
+  } finally {
+    aiDiscovery.search = original;
+    await setSetting('lead_discovery_config', { enabled: false });
+  }
+  assert.deepEqual([...seen].sort(), ['A:x', 'A:y', 'A:z', 'B:x', 'B:y', 'B:z']);
+  assert.notEqual(seen[0].split(':')[1], seen[1].split(':')[1], 'different categories in one run');
+});
+
+test('the pipeline stops taking leads when its time is up', async () => {
+  const pipeline = require('../src/services/pipeline');
+  for (const name of ['Slow A', 'Slow B']) await t.call('POST', '/leads', { company_name: name });
+  assert.equal((await pipeline.runPipeline({ time: 0 })).processed, 1);
+});
+
+test('overlong subjects are shortened', async () => {
+  const ollama = require('../src/services/ollama');
+  const subjectOf = async (subject) => {
+    t.ai.replies.push({ subject, body: 'Hello, text.' });
+    return (await ollama.generateColdEmail({ companyName: 'X' })).subject;
+  };
+  assert.equal(await subjectOf('A website for your bakery'), 'A website for your bakery');
+  assert.equal(await subjectOf("Need help with your bakery website? We can assist you with design and mobile-friendliness issues. Let's talk!"), 'Need help with your bakery website?');
+  assert.equal(await subjectOf('New Website Design Options for Anderson Landscapes - Austin, TX landscaping company with over 27 years of experience'), 'New Website Design Options for Anderson Landscapes');
+  assert.equal(await subjectOf('Excited to connect: Tailored Website Solutions for Diana Bakery in Texas'), 'Excited to connect: Tailored Website Solutions for Diana Bakery');
+  const cut = await subjectOf('word '.repeat(40).trim());
+  assert.ok(cut.length <= 70 && cut.endsWith('word'));
+});

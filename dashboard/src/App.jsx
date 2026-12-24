@@ -15,6 +15,9 @@ import Analytics from './pages/Analytics';
 import Activity from './pages/Activity';
 import Workflows from './pages/Workflows';
 import Settings from './pages/Settings';
+import LeadDetail from './pages/LeadDetail';
+import Notifications from './pages/Notifications';
+import { ToastProvider } from './components/Toast';
 
 function ProtectedRoute({ children, user }) {
   if (!user) return <Navigate to="/login" replace />;
@@ -36,6 +39,7 @@ export default function App() {
   }
 
   return (
+    <ToastProvider>
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login onLogin={login} />} />
@@ -47,6 +51,7 @@ export default function App() {
         }>
           <Route path="/" element={<Dashboard />} />
           <Route path="/leads" element={<Leads />} />
+          <Route path="/leads/:id" element={<LeadDetail />} />
           <Route path="/contacts" element={<Contacts />} />
           <Route path="/research" element={<Research />} />
           <Route path="/campaigns" element={<Campaigns />} />
@@ -58,11 +63,12 @@ export default function App() {
           <Route path="/activity" element={<Activity />} />
           <Route path="/workflows" element={<Workflows />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/notifications" element={<Activity />} />
+          <Route path="/notifications" element={<Notifications />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
+    </ToastProvider>
   );
 }

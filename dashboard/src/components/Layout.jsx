@@ -4,7 +4,7 @@ import Sidebar from './Sidebar';
 import { Menu, Moon, Sun, LogOut, Bell } from 'lucide-react';
 
 export default function Layout({ user, onLogout }) {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window !== 'undefined') {
       return document.documentElement.classList.contains('dark');
@@ -14,8 +14,9 @@ export default function Layout({ user, onLogout }) {
   const navigate = useNavigate();
 
   const toggleDark = () => {
-    setDarkMode(!darkMode);
-    document.documentElement.classList.toggle('dark');
+    const dark = document.documentElement.classList.toggle('dark');
+    localStorage.setItem('theme', dark ? 'dark' : 'light');
+    setDarkMode(dark);
   };
 
   const handleLogout = () => {
@@ -33,7 +34,8 @@ export default function Layout({ user, onLogout }) {
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 lg:hidden"
+              className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
+              aria-label="Toggle menu"
             >
               <Menu size={20} />
             </button>
@@ -43,12 +45,14 @@ export default function Layout({ user, onLogout }) {
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/notifications')}
+              aria-label="Notifications"
               className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 relative"
             >
               <Bell size={20} />
             </button>
             <button
               onClick={toggleDark}
+              aria-label="Toggle dark mode"
               className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
             >
               {darkMode ? <Sun size={20} /> : <Moon size={20} />}
