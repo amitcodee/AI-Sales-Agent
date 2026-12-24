@@ -10,7 +10,8 @@ const providers = require('./ai-providers');
 
 const KEY = 'connections';
 const MAIL = ['smtp', 'imap'];
-const fromEnv = structuredClone({ smtp: config.smtp, imap: config.imap, notifications: config.notifications, ai: config.ai });
+const WITH_PASSWORD = [...MAIL, 'whatsapp'];
+const fromEnv = structuredClone({ smtp: config.smtp, imap: config.imap, notifications: config.notifications, whatsapp: config.whatsapp, ai: config.ai });
 
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const text = (value, max = 255) => String(value ?? '').trim().substring(0, max);
@@ -38,7 +39,7 @@ const load = async () => {
   const saved = await readSaved();
   for (const section of Object.keys(fromEnv)) {
     const values = { ...fromEnv[section], ...saved[section] };
-    if (MAIL.includes(section) && saved[section]) {
+    if (WITH_PASSWORD.includes(section) && saved[section]) {
       try {
         values.password = saved[section].password ? decrypt(saved[section].password) : '';
       } catch {
@@ -72,6 +73,7 @@ const describe = async () => {
   return {
     smtp: view('smtp'),
     imap: view('imap'),
+    whatsapp: view('whatsapp'),
     notifications: { ...config.notifications },
     ollama: { model: (await settings.getEdited('ollama_config'))?.model || config.ollama.model },
     ai: {
@@ -111,6 +113,24 @@ const mailSection = (section, input) => {
   return values;
 };
 
+const whatsappSection = (input) => {
+  const phone = (value, name) => {
+    const number = text(value).replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
+    if (number && !/^\+[1-9]\d{7,14}$/.test(number)) throw bad(`Enter the ${name} number with its country code, such as +919876543210`);
+    return number;
+  };
+  const values = {
+    accountSid: text(input.accountSid), from: phone(input.from, 'sender'), to: phone(input.to, 'WhatsApp'), contentSid: text(input.contentSid),
+  };
+  if (!Object.values(values).some(Boolean)) return null;
+  if (values.accountSid && !/^AC[0-9a-f]{32}$/i.test(values.accountSid)) throw bad('The Account SID starts with AC and has 34 characters');
+  if (values.contentSid && !/^HX[0-9a-f]{32}$/i.test(values.contentSid)) throw bad('The template SID starts with HX and has 34 characters');
+  let password = typeof input.password === 'string' ? input.password.trim() : '';
+  if (!password && config.whatsapp.accountSid === values.accountSid) password = config.whatsapp.password;
+  values.password = password && encrypt(password);
+  return values;
+};
+
 const aiSection = (input) => {
   const provider = text(input.provider);
   if (provider && !Object.hasOwn(providers.PROVIDERS, provider)) throw bad('Unknown AI platform');
@@ -147,11 +167,12 @@ const save = async (section, input, userId) => {
     );
   } else {
     let values;
-    if (MAIL.includes(section) || section === 'ai') {
+    if (WITH_PASSWORD.includes(section) || section === 'ai') {
       if (!config.security.encryptionSecret) {
         throw Object.assign(new Error('Set JWT_SECRET on the backend first. Passwords and keys are encrypted with it.'), { status: 503 });
       }
-      values = section === 'ai' ? aiSection(input) : mailSection(section, input);
+      if (section === 'ai') values = aiSection(input);
+      else values = section === 'whatsapp' ? whatsappSection(input) : mailSection(section, input);
     } else if (section === 'notifications') {
       values = { email1: text(input.email1), email2: text(input.email2) };
       for (const email of Object.values(values)) if (email && !validator.isEmail(email)) throw bad(`${email} is not a valid email`);

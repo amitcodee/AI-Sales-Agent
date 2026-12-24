@@ -1,6 +1,11 @@
 const config = require('../config/env');
 const db = require('../config/database');
 const smtpService = require('./smtp');
+const whatsapp = require('./whatsapp');
+
+// Only what needs a person goes to WhatsApp. Problems can repeat every few minutes, so at most one an hour of each kind.
+const PROBLEMS = ['smtp_error', 'workflow_failure', 'system_alert'];
+const WHATSAPP_TYPES = ['meeting_request', 'meeting_confirmed', 'meeting_cancelled', ...PROBLEMS];
 
 class NotificationService {
   getRecipients() {
@@ -12,6 +17,7 @@ class NotificationService {
 
   async send(type, title, body, payload = {}, referenceType = null, referenceId = null) {
     const recipients = this.getRecipients();
+    let onWhatsapp = WHATSAPP_TYPES.includes(type) && whatsapp.isReady();
     // Check notification preferences
     try {
       const prefResult = await db.query(
@@ -27,6 +33,11 @@ class NotificationService {
       }
     } catch {}
 
+    if (onWhatsapp && PROBLEMS.includes(type)) {
+      const recent = await db.query("SELECT 1 FROM notifications WHERE type = $1 AND created_at > NOW() - INTERVAL '1 hour' LIMIT 1", [type]);
+      onWhatsapp = recent.rows.length === 0;
+    }
+
     // Record notification
     const notifResult = await db.query(
       `INSERT INTO notifications (type, title, body, payload, reference_type, reference_id, notified_emails, delivery_status)
@@ -35,6 +46,15 @@ class NotificationService {
     );
     const notifId = notifResult.rows[0].id;
 
+    // The email says when WhatsApp failed, or nobody would notice.
+    const chat = onWhatsapp ? await whatsapp.send(title, body) : null;
+    const chatError = chat && !chat.success ? `WhatsApp: ${chat.error}` : null;
+    if (chatError) console.error(chatError);
+
+    if (recipients.length === 0 && chat?.success) {
+      await db.query("UPDATE notifications SET delivery_status = 'sent', sent_at = NOW() WHERE id = $1", [notifId]);
+      return chat;
+    }
     if (recipients.length === 0) {
       await db.query(
         "UPDATE notifications SET delivery_status = 'skipped', error_message = 'No recipients configured' WHERE id = $1",
@@ -44,13 +64,13 @@ class NotificationService {
     }
 
     // Send email notification
-    const result = await smtpService.sendNotification(recipients, title, body);
+    const result = await smtpService.sendNotification(recipients, title, chatError ? `${body}\n\nThis alert did not reach your WhatsApp. ${chat.error}` : body);
 
     // Update delivery status
     await db.query(
       `UPDATE notifications SET delivery_status = $1, error_message = $2, sent_at = $3
        WHERE id = $4`,
-      [result.success ? 'sent' : 'failed', result.error || null, result.success ? new Date() : null, notifId]
+      [result.success ? 'sent' : 'failed', [result.error, chatError].filter(Boolean).join('; ') || null, result.success ? new Date() : null, notifId]
     );
 
     return result;

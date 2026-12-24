@@ -4,6 +4,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const smtpService = require('../services/smtp');
 const imapService = require('../services/imap');
 const ollamaService = require('../services/ollama');
+const whatsapp = require('../services/whatsapp');
 
 const router = express.Router();
 
@@ -72,6 +73,15 @@ router.post('/test/ollama', authenticate, requireRole('admin'), async (req, res,
     res.json({ success: true, model: result.model, response: result.text.trim() });
   } catch (err) {
     res.json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/integrations/test/whatsapp - Send a test message to the saved number
+router.post('/test/whatsapp', authenticate, requireRole('admin'), async (_req, res, next) => {
+  try {
+    res.json(await whatsapp.send('Sales Agent test', 'WhatsApp alerts work. You will hear about meetings and urgent problems here.'));
+  } catch (err) {
+    next(err);
   }
 });
 

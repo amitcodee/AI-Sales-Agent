@@ -75,6 +75,14 @@ const config = {
     email1: process.env.NOTIFY_EMAIL_1 || process.env.NOTIFICATION_EMAIL_1 || '',
     email2: process.env.NOTIFY_EMAIL_2 || process.env.NOTIFICATION_EMAIL_2 || '',
   },
+  whatsapp: {
+    accountSid: process.env.TWILIO_ACCOUNT_SID || '',
+    password: process.env.TWILIO_AUTH_TOKEN || '',
+    from: process.env.TWILIO_WHATSAPP_FROM || '',
+    to: process.env.NOTIFY_WHATSAPP || '',
+    contentSid: process.env.TWILIO_CONTENT_SID || '',
+  },
+  twilioUrl: process.env.TWILIO_API_URL || 'https://api.twilio.com',
   n8n: {
     baseUrl: process.env.N8N_BASE_URL || 'https://n8n.sukeerat.com',
     webhookSecret: webhookSecret(),

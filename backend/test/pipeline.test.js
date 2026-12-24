@@ -373,3 +373,68 @@ test('fully automatic approves what waits, except unfinished drafts, and can be 
   assert.equal((await t.call('PUT', '/pipeline/automatic', { enabled: false })).body.enabled, false);
   assert.equal((await draft(['Hello, one more.'])).status, 'pending_approval');
 });
+
+test('meetings and problems reach WhatsApp, and the email says when they do not', async () => {
+  const http = require('http');
+  const config = require('../src/config/env');
+  const whatsapp = require('../src/services/whatsapp');
+  const calls = [];
+  let final = { status: 'delivered' };
+  const twilio = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push({ url: req.url, auth: req.headers.authorization, form: Object.fromEntries(new URLSearchParams(body)) });
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.method === 'POST' ? { sid: 'SM1', status: 'queued' } : { sid: 'SM1', ...final }));
+  });
+  await new Promise((resolve) => twilio.listen(0, '127.0.0.1', resolve));
+  const url = config.twilioUrl;
+  config.twilioUrl = `http://127.0.0.1:${twilio.address().port}`;
+  const accountSid = `AC${'a'.repeat(32)}`;
+  const put = (body) => t.call('PUT', '/settings/connections/whatsapp', body);
+  const posts = () => calls.filter((c) => c.form.To);
+  const notifications = require('../src/services/notification');
+  const meeting = { id: null, contact_name: 'Jane', contact_email: 'j@x.test', company_name: 'X Co', confirmed_date: '2027-01-05' };
+  try {
+    assert.equal((await put({ to: '7710000000' })).status, 400, 'country code needed');
+    // The number can be saved first; nothing is sent until the account is complete.
+    assert.equal((await put({ to: '+91 77100 00000', from: 'whatsapp:+14155238886' })).body.whatsapp.to, '+917710000000');
+    await notifications.notifyMeetingConfirmed(meeting);
+    assert.equal(posts().length, 0);
+
+    const saved = await put({ to: '+917710000000', from: '+14155238886', accountSid, password: 'tw-token' });
+    assert.equal(saved.body.whatsapp.has_password, true);
+    assert.ok(!JSON.stringify(saved.body).includes('tw-token'));
+    assert.ok(!JSON.stringify(await t.one("SELECT value FROM settings WHERE key = 'connections'")).includes('tw-token'));
+
+    await notifications.notifyMeetingConfirmed(meeting);
+    assert.equal(posts().length, 1);
+    assert.equal(posts()[0].form.To, 'whatsapp:+917710000000');
+    assert.match(posts()[0].form.Body, /Meeting Confirmed: X Co/);
+    assert.equal(posts()[0].auth, `Basic ${Buffer.from(`${accountSid}:tw-token`).toString('base64')}`);
+    await notifications.notifyBounce({ to_email: 'a@b.test', subject: 'S' }, 'gone');
+    assert.equal(posts().length, 1, 'bounces stay in the email');
+
+    // Problems: one message an hour.
+    await t.db.query("DELETE FROM notifications WHERE type = 'workflow_failure'");
+    await notifications.notifyError('workflow', 'down');
+    await notifications.notifyError('workflow', 'down');
+    assert.equal(posts().length, 2);
+
+    // A late failure is reported in the email, with a template if one is set.
+    final = { status: 'undelivered', error_code: 63015 };
+    assert.equal((await put({ ...saved.body.whatsapp, password: '', contentSid: `HX${'b'.repeat(32)}` })).status, 200);
+    await notifications.notifyMeetingConfirmed(meeting);
+    const variables = JSON.parse(posts().at(-1).form.ContentVariables);
+    assert.match(variables[1], /X Co/);
+    assert.ok(!variables[2].includes('\n') && posts().at(-1).form.Body === undefined);
+    assert.match(t.mail.sent.at(-1).text, /did not reach your WhatsApp.*join/s);
+    assert.match((await t.call('POST', '/integrations/test/whatsapp')).body.error, /join/);
+  } finally {
+    await put({});
+    config.twilioUrl = url;
+    twilio.closeAllConnections();
+    twilio.close();
+  }
+  assert.equal(whatsapp.isReady(), false);
+});

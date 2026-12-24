@@ -51,6 +51,7 @@ Set these in `.env` before going live:
 | `SMTP_*`, `IMAP_*` | Mailbox used for sending and for reading replies. Can also be set in Settings > Connections, which then takes priority |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Ollama server. Run `ollama pull mistral` on it first |
 | `NOTIFY_EMAIL_1`, `NOTIFY_EMAIL_2` | Who gets alerts and the daily report |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `NOTIFY_WHATSAPP`, `TWILIO_CONTENT_SID` | WhatsApp alerts for meetings and urgent problems. Easier to enter in Settings > Connections |
 | `TRUST_PROXY_HOPS` | Reverse proxies in front of the API. Use 2 for Coolify plus the bundled nginx |
 
 Then in the dashboard: test the connections, fill in **Settings > Company** (the AI uses your services when writing), set your time zone under **Sending**, and change the password. For the schedule, follow [n8n/WORKFLOW_SETUP.md](n8n/WORKFLOW_SETUP.md).

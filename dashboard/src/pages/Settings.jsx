@@ -226,6 +226,45 @@ function AiPlatform({ saved, onSaved }) {
   );
 }
 
+function WhatsApp({ saved, onSaved }) {
+  const { busy, run } = useAction();
+  const [form, setForm] = useState({ ...saved, password: '' });
+  const [result, setResult] = useState(null);
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  const ready = saved.has_password && saved.accountSid && saved.from && saved.to;
+  return (
+    <form className="space-y-4" onSubmit={async e => {
+      e.preventDefault();
+      setResult(null);
+      const data = await run('save', () => api.put('/settings/connections/whatsapp', form), 'Settings saved');
+      if (data) { setForm({ ...data.whatsapp, password: '' }); onSaved(data); }
+    }}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Field title="Your WhatsApp number" hint="With country code."><input className="input-field" type="tel" placeholder="+919876543210" value={form.to} onChange={set('to')} /></Field>
+        <Field title="Sender number" hint="Your Twilio WhatsApp sender, or the sandbox number."><input className="input-field" type="tel" placeholder="+14155238886" value={form.from} onChange={set('from')} /></Field>
+        <Field title="Account SID" hint="On the first page of the Twilio Console."><input className="input-field" autoComplete="off" placeholder="AC..." value={form.accountSid} onChange={set('accountSid')} /></Field>
+        <Field title="Auth Token" hint={saved.has_password ? 'Leave empty to keep the saved token.' : 'Next to the Account SID.'}>
+          <input className="input-field" type="password" autoComplete="new-password" placeholder={saved.has_password ? '••••••••' : ''} value={form.password} onChange={set('password')} />
+        </Field>
+        <Field title="Template SID (optional)" hint="Without an approved template, WhatsApp delivers only within 24 hours of your last message to the sender. {{1}} is the title, {{2}} the details. With the sandbox, use its Appointment Reminders template.">
+          <input className="input-field" autoComplete="off" placeholder="HX..." value={form.contentSid} onChange={set('contentSid')} />
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={busy !== null}>{busy === 'save' ? 'Saving...' : 'Save'}</button>
+        <button type="button" className="btn-secondary" disabled={busy !== null || !ready} onClick={() => run('test', async () => {
+          setResult(null);
+          try {
+            const sent = await api.post('/integrations/test/whatsapp');
+            setResult({ ...sent, message: `Test message sent to ${saved.to}` });
+          } catch (err) { setResult({ success: false, error: err.message }); }
+        })}>{busy === 'test' ? 'Sending...' : 'Send test message'}</button>
+      </div>
+      <TestResult result={result} />
+    </form>
+  );
+}
+
 function AlertAddresses({ saved, onSaved }) {
   const { busy, run } = useAction();
   return (
@@ -268,6 +307,7 @@ function Connections() {
       {block('Outgoing mail (SMTP)', 'Sends your approved emails and the alerts.', <MailServer type="smtp" saved={c.smtp} onSaved={setUpdated} />)}
       {block('Incoming mail (IMAP)', 'Reads replies to your emails. Other mail is left alone.', <MailServer type="imap" saved={c.imap} onSaved={setUpdated} />)}
       {block('Alert addresses', 'Who gets alerts and the daily report.', <AlertAddresses saved={c.notifications} onSaved={setUpdated} />)}
+      {block('WhatsApp alerts (Twilio)', 'Messages you when a meeting is requested, confirmed or cancelled, and when something urgent breaks.', <WhatsApp saved={c.whatsapp} onSaved={setUpdated} />)}
       {block('AI platform with web search', 'Finds leads on the internet for the locations you set under Leads.', <AiPlatform saved={c.ai} onSaved={setUpdated} />)}
       {block('AI on your server (Ollama)', 'Writes the drafts and reads the replies, free of charge. It cannot search the web.', <OllamaModel saved={c.ollama} onSaved={setUpdated} />)}
     </div>
@@ -399,7 +439,7 @@ export default function Settings() {
           <Section busy={busy} initial={Object.fromEntries(NOTIFICATIONS.map(n => [n, s.notification_preferences?.[n] !== false]))}
             onSave={f => save({ notification_preferences: f })}>
             {(f, set) => <>
-              <p className="text-sm text-gray-500">Emailed to the alert addresses under Connections.</p>
+              <p className="text-sm text-gray-500">Emailed to the alert addresses under Connections. Meetings and errors also go to WhatsApp if it is set up.</p>
               {NOTIFICATIONS.map(n => <label key={n} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f[n]} onChange={set(n)} /> {label(n)}</label>)}
             </>}
           </Section>
