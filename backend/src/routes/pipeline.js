@@ -3,7 +3,7 @@ const express = require('express');
 const validator = require('validator');
 const db = require('../config/database');
 const config = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireRole } = require('../middleware/auth');
 const pipeline = require('../services/pipeline');
 
 const router = express.Router();
@@ -33,6 +33,22 @@ post('/messages/:id/approve', async (req) => ({ message: await pipeline.approveM
 post('/messages/:id/reject', async (req) => ({ message: await pipeline.rejectMessage(req.params.id, req.user.id) }));
 post('/messages/:id/send', (req) => pipeline.sendMessage(req.params.id, req.user.id));
 post('/replies/:id/classify', (req) => pipeline.classifyReply(req.params.id));
+
+router.get('/automatic', async (_req, res, next) => {
+  try {
+    res.json(await pipeline.getAutomatic());
+  } catch (err) {
+    next(err);
+  }
+});
+router.put('/automatic', requireRole('admin'), async (req, res, next) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false' });
+  try {
+    res.json(await pipeline.setAutomatic(req.body.enabled, req.user.id));
+  } catch (err) {
+    next(err);
+  }
+});
 
 const JOBS = {
   discovery: pipeline.discoverLeads,

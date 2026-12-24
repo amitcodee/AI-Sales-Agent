@@ -338,3 +338,38 @@ test('daily report and workflow failures reach both admins', async () => {
   assert.equal((await t.call('GET', '/pipeline/status')).body.failures[0].error_message, "it's broken");
   assert.equal((await t.hook('notify-admin', { type: 'bogus' })).status, 400);
 });
+
+test('a greeting without a name has no placeholder', async () => {
+  const ollama = require('../src/services/ollama');
+  for (const greeting of ['Hi [Business Owner],', 'Dear Business Owner,', 'hello [Name]']) {
+    t.ai.replies.push({ subject: 'S', body: `${greeting}\n\nText for you.` });
+    assert.equal((await ollama.generateColdEmail({ companyName: 'X' })).body, 'Hello,\n\nText for you.', greeting);
+  }
+  t.ai.replies.push({ subject: 'S', body: 'Hi Jane,\n\nText for you.' });
+  assert.match((await ollama.generateColdEmail({ companyName: 'X', contactName: 'Jane' })).body, /^Hi Jane,/);
+});
+
+test('fully automatic approves what waits, except unfinished drafts, and can be turned off', async () => {
+  const draft = async (body) => {
+    n++;
+    const lead = (await t.call('POST', '/leads', { company_name: `Auto ${n}` })).body.lead;
+    const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `a${n}@auto${n}.test` })).body.contact;
+    t.ai.replies.push(...body.map((text) => ({ subject: 'Hi', body: text })));
+    return (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body.message;
+  };
+  await setSetting('lead_discovery_config', { enabled: false, areas: ['Austin'] });
+  const good = await draft(['Hello, a finished text.']);
+  const bad = await draft(['Ask [Name] please.', 'Ask [Name] again.']);
+  assert.equal(good.status, 'pending_approval');
+
+  assert.equal((await t.call('PUT', '/pipeline/automatic', { enabled: 'yes' })).status, 400);
+  const on = (await t.call('PUT', '/pipeline/automatic', { enabled: true })).body;
+  assert.equal(on.enabled, true);
+  assert.equal((await get('email_messages', good.id)).status, 'approved');
+  assert.equal((await get('email_messages', bad.id)).status, 'pending_approval');
+  assert.equal((await t.one("SELECT value FROM settings WHERE key = 'lead_discovery_config'")).value.enabled, true);
+  assert.equal((await draft(['Ask [Name] please.', 'Hello, second try is fine.'])).status, 'approved');
+
+  assert.equal((await t.call('PUT', '/pipeline/automatic', { enabled: false })).body.enabled, false);
+  assert.equal((await draft(['Hello, one more.'])).status, 'pending_approval');
+});

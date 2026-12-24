@@ -3,6 +3,7 @@
 ## 2026-12-24 - First live deployment
 
 ### Added
+- Fully automatic mode: one button that finds leads, writes, approves, sends and follows up without asking
 - Leads: import from CSV or Excel (.xlsx) with column matching, preview, contacts and a list of problem rows, and export to CSV
 - AI lead search: finds businesses and their email addresses on the web for the locations and business types in Settings > Leads. Works with Google Gemini, OpenAI, Anthropic Claude, Perplexity and OpenRouter, with a choice of model. An address counts only if it is really on the page the AI names
 - The same platform can write the emails and read the replies instead of Ollama

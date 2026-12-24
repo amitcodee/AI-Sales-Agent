@@ -3,6 +3,7 @@ import { CheckSquare, Pencil, Send, X } from 'lucide-react';
 import { useApi, useAction } from '../hooks/useApi';
 import api from '../utils/api';
 import ErrorBanner from '../components/ErrorBanner';
+import AutoMode from '../components/AutoMode';
 import { dateTime, label } from '../utils/format';
 
 export default function Approval() {
@@ -28,6 +29,7 @@ export default function Approval() {
         <h2 className="text-2xl font-bold">Approval Queue</h2>
         <p className="text-sm text-gray-500">{items.length} awaiting approval. Approved emails go out during working hours, within your limits.</p>
       </div>
+      <AutoMode onChange={refetch} />
       <ErrorBanner error={error} onRetry={refetch} />
 
       {loading && !data ? (

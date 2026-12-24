@@ -143,10 +143,19 @@ class OllamaService {
   async generateEmail(prompt, system) {
     const attempt = async () => {
       const result = await this.generate(prompt, { system, temperature: 0.7, format: EMAIL_SCHEMA });
-      return { result, email: parseEmail(result.text) };
+      const email = parseEmail(result.text);
+      // Small models still greet "[Business Owner]" when there is no name.
+      if (email) email.body = email.body.replace(/^\s*(?:hi|hello|hey|dear)\s+(?:\[[^\]\n]*\]|business owner|name unknown)[ \t]*[,:!]?/i, 'Hello,');
+      return { result, email };
     };
     let done = await attempt();
-    if (!done.email) done = await attempt();
+    if (!done.email || /\[[^\]\n]{2,60}\]/.test(`${done.email.subject} ${done.email.body}`)) {
+      const second = await attempt().catch((err) => {
+        if (done.email) return done; // better a draft for a human than none
+        throw err;
+      });
+      if (second.email) done = second;
+    }
     if (!done.email) throw upstreamError('The AI model did not return a usable email. Try again.');
     return { ...done.email, ai_model_used: done.result.model };
   }
@@ -190,7 +199,7 @@ Respond ONLY with valid JSON, no other text.`;
   async generateColdEmail(data) {
     const prompt = `Write a cold email for B2B outreach.
 
-Recipient: ${data.contactName || 'Business Owner'}
+Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Their Industry: ${data.industry || 'Unknown'}
 Their Website: ${data.website || 'N/A'}
@@ -228,7 +237,7 @@ Respond ONLY with valid JSON.`;
     const prompt = `Write follow-up email #${followUpNumber} for a cold outreach campaign.
 
 Original Subject: ${data.originalSubject}
-Recipient: ${data.contactName || 'Business Owner'}
+Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Previous Email Summary: ${data.previousEmailSummary || 'Initial outreach about our services'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}

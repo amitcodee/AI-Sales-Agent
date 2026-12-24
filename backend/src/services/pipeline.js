@@ -329,6 +329,38 @@ const approveMessage = async (messageId, userId = null) => {
   return rows[0];
 };
 
+// Fully automatic: finds leads, writes, approves, sends and follows up without asking.
+const getAutomatic = async () => {
+  const discover = await settings.get('lead_discovery_config', {});
+  const missing = [];
+  if (!config.smtp.host || (config.smtp.user && !config.smtp.password)) missing.push('Outgoing mail (Settings > Connections)');
+  if (!config.imap.host || !config.imap.password) missing.push('Incoming mail (Settings > Connections)');
+  if (asList(discover?.areas).length === 0) missing.push('Locations to search (Settings > Leads)');
+  const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM email_messages WHERE status = 'pending_approval'");
+  return { enabled: await settings.isAutoSendEnabled(), waiting: rows[0].n, missing, daily_limit: (await settings.getSendLimits()).daily };
+};
+
+const setAutomatic = async (enabled, userId) => {
+  const save = (key, value) => db.query(
+    `INSERT INTO settings (key, value, updated_by) VALUES ($1, $2, $3)
+     ON CONFLICT (key) DO UPDATE SET value = $2, updated_by = $3, updated_at = NOW()`, [key, JSON.stringify(value), userId]
+  );
+  await save('auto_send_enabled', enabled);
+  let approved = 0;
+  if (enabled) {
+    const discover = await settings.get('lead_discovery_config', {});
+    if (asList(discover?.areas).length > 0) await save('lead_discovery_config', { ...discover, enabled: true });
+    const { rows } = await db.query("SELECT id, subject, body FROM email_messages WHERE status = 'pending_approval'");
+    for (const message of rows) {
+      if (PLACEHOLDER.test(`${message.subject} ${message.body}`)) continue; // half-finished, needs a human
+      await approveMessage(message.id, userId);
+      approved++;
+    }
+  }
+  await logActivity(enabled ? 'automatic_on' : 'automatic_off', 'setting', null, { approved }, userId);
+  return { ...await getAutomatic(), approved };
+};
+
 const cancelFollowUps = async (campaignId, reason) => {
   await db.query(
     `UPDATE follow_up_schedules SET status = 'cancelled', cancel_reason = $2
@@ -865,7 +897,7 @@ const reportWorkflowFailure = async (payload) => {
 
 module.exports = {
   scoreLead, qualifyLead, saveResearch, researchLead, discoverContacts, verifyContact, verifyLeadContacts,
-  draftEmail, approveMessage, rejectMessage, cancelFollowUps, sendMessage, processSendQueue, processFollowUps,
+  getAutomatic, setAutomatic, draftEmail, approveMessage, rejectMessage, cancelFollowUps, sendMessage, processSendQueue, processFollowUps,
   ingestReply, applyClassification, classifyReply, detectMeeting, checkInbox, updateMeeting,
   advanceLead, runPipeline, discoverLeads, sendDailyReport, reportWorkflowFailure, logActivity,
 };

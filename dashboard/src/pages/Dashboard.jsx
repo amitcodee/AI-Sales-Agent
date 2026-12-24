@@ -1,5 +1,6 @@
 import { useApi } from '../hooks/useApi';
 import ErrorBanner from '../components/ErrorBanner';
+import AutoMode from '../components/AutoMode';
 import StatsCards from '../components/StatsCards';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 
@@ -41,6 +42,7 @@ export default function Dashboard() {
       </div>
 
       <ErrorBanner error={error} onRetry={refetch} />
+      <AutoMode />
       <StatsCards stats={overview?.stats} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
