@@ -2,6 +2,11 @@
 
 ## 2026-12-24 - First live deployment
 
+### Added
+- AI lead search: finds businesses and their email addresses on the web for the locations and business types in Settings > Leads. Works with Google Gemini, OpenAI, Anthropic Claude, Perplexity and OpenRouter, with a choice of model. An address counts only if it is really on the page the AI names
+- The same platform can write the emails and read the replies instead of Ollama
+- Settings > Connections: enter and test the SMTP and IMAP servers, alert addresses, AI keys and models in the dashboard. Passwords and keys are stored encrypted and never sent back to the browser
+
 ### Fixed
 - Small AI models left out fields, such as the body of an email. Ollama now enforces the exact answer format, and an unusable email is retried once
 - Drafts contained "[Our Company Name]": the model is now told the name from Settings > Company

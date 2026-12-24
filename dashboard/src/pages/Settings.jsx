@@ -53,30 +53,223 @@ function Password() {
   );
 }
 
-function Connections() {
-  const [results, setResults] = useState({});
-  const [testing, setTesting] = useState(null);
-  const test = async (type) => {
-    setTesting(type);
-    let result;
-    try { result = await api.post(`/integrations/test/${type}`); } catch (err) { result = { success: false, error: err.message }; }
-    setResults(r => ({ ...r, [type]: result }));
-    setTesting(null);
-  };
+// Port and encryption go together, so they are one choice. Other ports can still be typed.
+const SMTP_PORTS = { true: 465, false: 587 };
+const IMAP_PORTS = { true: 993, false: 143 };
+
+function TestResult({ result }) {
+  if (!result) return null;
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-gray-500">Servers and passwords are set as environment variables on the backend, not here.</p>
-      {[['smtp', 'Outgoing mail (SMTP)'], ['imap', 'Incoming mail (IMAP)'], ['ollama', 'AI model (Ollama)']].map(([type, title]) => (
-        <div key={type} className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-medium w-48">{title}</span>
-          <button className="btn-secondary" disabled={testing !== null} onClick={() => test(type)}>{testing === type ? 'Testing...' : 'Test connection'}</button>
-          {results[type] && testing !== type && (
-            <span className={`inline-flex items-center gap-1 text-sm ${results[type].success ? 'text-green-600' : 'text-red-600'}`}>
-              {results[type].success ? <><CheckCircle2 size={16} /> Connected {results[type].model}</> : <><XCircle size={16} /> {results[type].error}</>}
-            </span>
-          )}
+    <p role="status" className={`flex items-center gap-1 text-sm ${result.success ? 'text-green-600' : 'text-red-600'}`}>
+      {result.success ? <><CheckCircle2 size={16} className="shrink-0" /> {result.message || 'Connected'}</> : <><XCircle size={16} className="shrink-0" /> {result.error}</>}
+    </p>
+  );
+}
+
+function MailServer({ type, saved, onSaved }) {
+  const isSmtp = type === 'smtp';
+  const ports = isSmtp ? SMTP_PORTS : IMAP_PORTS;
+  const { busy, run } = useAction();
+  const [form, setForm] = useState({ ...saved, password: '' });
+  const [result, setResult] = useState(null);
+  const [testTo, setTestTo] = useState('');
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+
+  const check = async (path, body) => {
+    try { return await api.post(`/integrations/test/${path}`, body); } catch (err) { return { success: false, error: err.message }; }
+  };
+  const saveAndTest = async (e) => {
+    e.preventDefault();
+    setResult(null);
+    const data = await run('save', async () => {
+      const updated = await api.put(`/settings/connections/${type}`, { ...form, port: Number(form.port) });
+      setResult(updated[type].host ? await check(type) : null);
+      return updated;
+    }, 'Settings saved');
+    if (!data) return;
+    setForm({ ...data[type], password: '' });
+    onSaved(data);
+  };
+
+  return (
+    <form className="space-y-4" onSubmit={saveAndTest}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Field title="Server" hint={saved.source === 'dashboard' ? 'Clear this to go back to the values set on the server.' : undefined}>
+          <input className="input-field" placeholder={isSmtp ? 'smtp.example.com' : 'imap.example.com'} value={form.host} onChange={set('host')} />
+        </Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field title="Encryption">
+            <select className="input-field" value={String(form.secure)} onChange={e => {
+              const secure = e.target.value === 'true';
+              setForm({ ...form, secure, port: ports[secure] });
+            }}>
+              <option value="true">SSL/TLS</option>
+              <option value="false">STARTTLS</option>
+            </select>
+          </Field>
+          <Field title="Port"><input className="input-field" type="number" min="1" max="65535" required value={form.port} onChange={set('port')} /></Field>
         </div>
-      ))}
+        <Field title="User name" hint="Usually the full email address."><input className="input-field" autoComplete="off" value={form.user} onChange={set('user')} /></Field>
+        <Field title="Password" hint={saved.has_password ? 'Leave empty to keep the saved password.' : 'Gmail and Microsoft accounts may need an app password.'}>
+          <input className="input-field" type="password" autoComplete="new-password" placeholder={saved.has_password ? '••••••••' : ''} value={form.password} onChange={set('password')} />
+        </Field>
+        {isSmtp ? <>
+          <Field title="Sender name"><input className="input-field" value={form.fromName} onChange={set('fromName')} /></Field>
+          <Field title="Sender email" hint="Empty: the user name is used."><input className="input-field" type="email" value={form.fromEmail} onChange={set('fromEmail')} /></Field>
+        </> : <Field title="Folder"><input className="input-field" value={form.mailbox} onChange={set('mailbox')} /></Field>}
+      </div>
+      <button className="btn-primary" disabled={busy !== null}>{busy === 'save' ? 'Saving and testing...' : 'Save and test'}</button>
+      {isSmtp && saved.host && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="input-field max-w-xs" type="email" aria-label="Send a test email to" placeholder="you@example.com" value={testTo} onChange={e => setTestTo(e.target.value)} />
+          <button type="button" className="btn-secondary" disabled={busy !== null || !testTo} onClick={() => run('send', async () => {
+            const sent = await check('smtp/send', { to_email: testTo });
+            setResult(sent.success ? { ...sent, message: `Test email sent to ${testTo}` } : sent);
+          })}>{busy === 'send' ? 'Sending...' : 'Send test email'}</button>
+        </div>
+      )}
+      <TestResult result={result} />
+    </form>
+  );
+}
+
+function OllamaModel({ saved, onSaved }) {
+  const { busy, run } = useAction();
+  const [model, setModel] = useState(saved.model);
+  const [result, setResult] = useState(null);
+  return (
+    <form className="space-y-4" onSubmit={async e => {
+      e.preventDefault();
+      setResult(null);
+      const data = await run('save', async () => {
+        const updated = await api.put('/settings/connections/ollama', { model });
+        try {
+          const test = await api.post('/integrations/test/ollama');
+          setResult({ ...test, message: `Connected to ${test.model}` });
+        } catch (err) { setResult({ success: false, error: err.message }); }
+        return updated;
+      }, 'Settings saved');
+      if (data) { setModel(data.ollama.model); onSaved(data); }
+    }}>
+      <Field title="Model" hint="Must already be installed in Ollama. Empty: the model set on the server.">
+        <input className="input-field max-w-md" value={model} onChange={e => setModel(e.target.value)} />
+      </Field>
+      <button className="btn-primary" disabled={busy !== null}>{busy ? 'Saving and testing...' : 'Save and test'}</button>
+      <TestResult result={result} />
+    </form>
+  );
+}
+
+function AiPlatform({ saved, onSaved }) {
+  const { busy, run } = useAction();
+  const [form, setForm] = useState({ provider: saved.provider, model: saved.model, writing: saved.writing, key: '' });
+  const [models, setModels] = useState([]);
+  const [result, setResult] = useState(null);
+  const chosen = saved.providers.find(p => p.id === form.provider);
+
+  const load = async ({ provider, key }) => {
+    try {
+      const { models: list } = await api.post('/settings/connections/ai/models', { provider, key });
+      setModels(list);
+      return { success: true, message: `Key works, ${list.length} models available` };
+    } catch (err) {
+      setModels([]);
+      return { success: false, error: err.message };
+    }
+  };
+  const save = (extra = {}) => run('save', async () => {
+    setResult(null);
+    const data = await api.put('/settings/connections/ai', { ...form, ...extra });
+    onSaved(data);
+    setForm({ ...form, key: '', provider: data.ai.provider, model: data.ai.model, writing: data.ai.writing });
+    if (data.ai.provider) setResult(await load({ provider: data.ai.provider }));
+  }, 'Settings saved');
+
+  return (
+    <form className="space-y-4" onSubmit={e => { e.preventDefault(); save(); }}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Field title="Platform">
+          <select className="input-field" value={form.provider} onChange={e => {
+            setForm({ ...form, provider: e.target.value, model: '', key: '' });
+            setModels([]);
+            setResult(null);
+          }}>
+            <option value="">Off</option>
+            {saved.providers.map(p => <option key={p.id} value={p.id}>{p.label}{p.has_key ? ' (key saved)' : ''}</option>)}
+          </select>
+        </Field>
+        {chosen && <Field title="API key" hint={chosen.has_key ? 'Leave empty to keep the saved key.' : 'From your account on that platform. It bills you for searches and tokens.'}>
+          <input className="input-field" type="password" autoComplete="new-password" required={!chosen.has_key} placeholder={chosen.has_key ? '••••••••' : ''}
+            value={form.key} onChange={e => setForm({ ...form, key: e.target.value })} />
+        </Field>}
+        {chosen && <Field title="Model">
+          <select className="input-field" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })}>
+            <option value="">Default ({chosen.defaultModel})</option>
+            {[...new Set([form.model, ...models])].filter(Boolean).map(m => <option key={m}>{m}</option>)}
+          </select>
+        </Field>}
+      </div>
+      {chosen && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={form.writing} onChange={e => setForm({ ...form, writing: e.target.checked })} />
+          <span>Also use it to write emails and read replies<span className="block text-xs text-gray-500">Better text than the small model on your server. Lead details and replies are then sent to this platform.</span></span>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={busy !== null}>{busy === 'save' ? 'Saving...' : 'Save and test'}</button>
+        {chosen && <button type="button" className="btn-secondary" disabled={busy !== null || !(form.key || chosen.has_key)}
+          onClick={() => run('models', async () => { setResult(await load(form)); })}>{busy === 'models' ? 'Loading...' : 'Load models'}</button>}
+        {chosen?.has_key && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => save({ remove_key: true, key: '' })}>Remove key</button>}
+      </div>
+      <TestResult result={result} />
+    </form>
+  );
+}
+
+function AlertAddresses({ saved, onSaved }) {
+  const { busy, run } = useAction();
+  return (
+    <Section busy={busy} initial={saved} onSave={async f => {
+      const data = await run('save', () => api.put('/settings/connections/notifications', f), 'Settings saved');
+      if (data) onSaved(data);
+    }}>
+      {(f, set) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Field title="Email 1"><input className="input-field" type="email" value={f.email1} onChange={set('email1')} /></Field>
+          <Field title="Email 2 (optional)"><input className="input-field" type="email" value={f.email2} onChange={set('email2')} /></Field>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Connections() {
+  const { data, error, refetch } = useApi('/settings/connections');
+  const [updated, setUpdated] = useState(null);
+  const c = updated || data;
+  if (error) return <ErrorBanner error={error} onRetry={refetch} />;
+  if (!c) return <p className="text-sm text-gray-500">Loading...</p>;
+  const block = (title, hint, children) => (
+    <section className="space-y-4 pb-8 border-b border-gray-200 dark:border-gray-700 last:border-0 last:pb-0">
+      <div>
+        <h3 className="text-lg font-semibold">{title}</h3>
+        <p className="text-sm text-gray-500">{hint}</p>
+      </div>
+      {children}
+    </section>
+  );
+  return (
+    <div className="space-y-8">
+      {!window.isSecureContext && (
+        <p role="alert" className="text-sm rounded-lg p-3 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300">
+          This page is not using HTTPS, so passwords and keys you type here can be read on the way to the server. Set up HTTPS before entering them.
+        </p>
+      )}
+      {block('Outgoing mail (SMTP)', 'Sends your approved emails and the alerts.', <MailServer type="smtp" saved={c.smtp} onSaved={setUpdated} />)}
+      {block('Incoming mail (IMAP)', 'Reads replies to your emails. Other mail is left alone.', <MailServer type="imap" saved={c.imap} onSaved={setUpdated} />)}
+      {block('Alert addresses', 'Who gets alerts and the daily report.', <AlertAddresses saved={c.notifications} onSaved={setUpdated} />)}
+      {block('AI platform with web search', 'Finds leads on the internet for the locations you set under Leads.', <AiPlatform saved={c.ai} onSaved={setUpdated} />)}
+      {block('AI on your server (Ollama)', 'Writes the drafts and reads the replies, free of charge. It cannot search the web.', <OllamaModel saved={c.ollama} onSaved={setUpdated} />)}
     </div>
   );
 }
@@ -172,23 +365,32 @@ export default function Settings() {
           <Section busy={busy}
             initial={{
               industries: toLines(s.target_industries), locations: toLines(s.target_locations), enabled: s.lead_discovery_config?.enabled === true,
+              source: s.lead_discovery_config?.source || 'openstreetmap', businesses: toLines(s.lead_discovery_config?.businesses),
               areas: toLines(s.lead_discovery_config?.areas), categories: toLines(s.lead_discovery_config?.categories), limit: s.lead_discovery_config?.limit ?? 25,
             }}
             onSave={f => save({
               target_industries: fromLines(f.industries), target_locations: fromLines(f.locations),
-              lead_discovery_config: { enabled: f.enabled, areas: fromLines(f.areas), categories: fromLines(f.categories), limit: Number(f.limit) },
+              lead_discovery_config: { enabled: f.enabled, source: f.source, businesses: fromLines(f.businesses), areas: fromLines(f.areas), categories: fromLines(f.categories), limit: Number(f.limit) },
             })}>
             {(f, set) => <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Field title="Target industries" hint="One per line. Matching leads score higher."><textarea className="input-field" rows={4} value={f.industries} onChange={set('industries')} /></Field>
-                <Field title="Target cities or countries" hint="One per line."><textarea className="input-field" rows={4} value={f.locations} onChange={set('locations')} /></Field>
+                <Field title="Target industries" hint="One per line. Other industries are not emailed automatically. Empty: all are accepted."><textarea className="input-field" rows={4} value={f.industries} onChange={set('industries')} /></Field>
+                <Field title="Target cities or countries" hint="One per line. Other places are not emailed automatically. Empty: all are accepted."><textarea className="input-field" rows={4} value={f.locations} onChange={set('locations')} /></Field>
               </div>
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.enabled} onChange={set('enabled')} /> Find new leads automatically in OpenStreetMap</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.enabled} onChange={set('enabled')} /> Find new leads automatically every day</label>
+              <Field title="Search with">
+                <select className="input-field" value={f.source} onChange={set('source')}>
+                  <option value="ai">AI web search (needs a key under Connections)</option>
+                  <option value="openstreetmap">OpenStreetMap (free)</option>
+                  <option value="both">Both</option>
+                </select>
+              </Field>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Field title="Areas" hint="City or region names as written locally, one per line, e.g. München."><textarea className="input-field" rows={4} value={f.areas} onChange={set('areas')} /></Field>
-                <Field title="Categories" hint="OpenStreetMap tags, one per line, e.g. shop=furniture or craft=carpenter."><textarea className="input-field" rows={4} value={f.categories} onChange={set('categories')} /></Field>
+                <Field title="Locations" hint={f.source === 'ai' ? 'One per line, e.g. Munich, Germany.' : 'City or region names as written locally, one per line, e.g. München.'}><textarea className="input-field" rows={4} value={f.areas} onChange={set('areas')} /></Field>
+                {f.source !== 'openstreetmap' && <Field title="Types of business" hint="One per line, in your own words, e.g. furniture shops."><textarea className="input-field" rows={4} value={f.businesses} onChange={set('businesses')} /></Field>}
+                {f.source !== 'ai' && <Field title="OpenStreetMap categories" hint="Tags, one per line, e.g. shop=furniture or craft=carpenter."><textarea className="input-field" rows={4} value={f.categories} onChange={set('categories')} /></Field>}
               </div>
-              <Field title="Leads per area and run"><input className="input-field w-24" type="number" min="1" max="200" required value={f.limit} onChange={set('limit')} /></Field>
+              <Field title="Leads per location and run" hint="AI search finds at most 25."><input className="input-field w-24" type="number" min="1" max="200" required value={f.limit} onChange={set('limit')} /></Field>
             </>}
           </Section>
         )}
@@ -197,7 +399,7 @@ export default function Settings() {
           <Section busy={busy} initial={Object.fromEntries(NOTIFICATIONS.map(n => [n, s.notification_preferences?.[n] !== false]))}
             onSave={f => save({ notification_preferences: f })}>
             {(f, set) => <>
-              <p className="text-sm text-gray-500">Emailed to NOTIFY_EMAIL_1 and NOTIFY_EMAIL_2, set on the backend.</p>
+              <p className="text-sm text-gray-500">Emailed to the alert addresses under Connections.</p>
               {NOTIFICATIONS.map(n => <label key={n} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f[n]} onChange={set(n)} /> {label(n)}</label>)}
             </>}
           </Section>

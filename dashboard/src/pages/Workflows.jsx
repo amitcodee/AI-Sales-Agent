@@ -6,7 +6,7 @@ import { dateTime, safeUrl } from '../utils/format';
 
 // job: name in the API. record: name the backend logs runs under.
 const jobs = [
-  { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: 'Daily', desc: 'Imports businesses from OpenStreetMap, using the areas and categories in Settings' },
+  { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: 'Daily', desc: 'Finds businesses by AI web search or OpenStreetMap, using the locations in Settings > Leads' },
   { file: '15', job: 'leads', record: 'lead_pipeline', name: 'Lead pipeline', every: '15 min', desc: 'Scores and researches new leads, finds contacts and drafts the first email' },
   { file: '08', job: 'send-queue', record: 'send_queue', name: 'Send queue', every: '10 min', desc: 'Sends approved emails during working hours' },
   { file: '09', job: 'followups', record: 'follow_ups', name: 'Follow-ups', every: 'Hourly', desc: 'Drafts follow-ups that are due' },

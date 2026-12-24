@@ -52,6 +52,8 @@ const config = {
     model: process.env.OLLAMA_MODEL || 'mistral',
     timeout: parseInt(process.env.OLLAMA_TIMEOUT, 10) || 120000,
   },
+  // Set in the dashboard only. keys: provider name to API key.
+  ai: { provider: '', model: '', writing: false, keys: {} },
   smtp: {
     host: process.env.SMTP_HOST || '',
     port: parseInt(process.env.SMTP_PORT, 10) || 587,
@@ -91,6 +93,9 @@ const config = {
     apiMax: parseInt(process.env.API_RATE_LIMIT_MAX || process.env.RATE_LIMIT_MAX, 10) || 1000,
   },
   security: {
+    // Encrypts passwords saved in the dashboard. Empty when there is no lasting secret to use.
+    encryptionSecret: process.env.JWT_SECRET && !(nodeEnv === 'production' && process.env.JWT_SECRET.startsWith('CHANGE_ME'))
+      ? process.env.JWT_SECRET : '',
     corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
     trustProxyHops: parseInt(process.env.TRUST_PROXY_HOPS, 10) || 1,
   },

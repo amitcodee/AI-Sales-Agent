@@ -45,10 +45,10 @@ Set these in `.env` before going live:
 | Variable | Notes |
 |---|---|
 | `POSTGRES_PASSWORD` | Required |
-| `JWT_SECRET` | Long random string. If unset in production, everyone is logged out on each restart |
+| `JWT_SECRET` | Long random string. If unset in production, everyone is logged out on each restart. Also encrypts mail passwords saved in the dashboard: enter those again after changing it |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | First login. Without a password, production prints a random one in the backend log |
 | `N8N_WEBHOOK_SECRET` | Shared with n8n. Webhooks are refused until the placeholder is replaced |
-| `SMTP_*`, `IMAP_*` | Mailbox used for sending and for reading replies |
+| `SMTP_*`, `IMAP_*` | Mailbox used for sending and for reading replies. Can also be set in Settings > Connections, which then takes priority |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Ollama server. Run `ollama pull mistral` on it first |
 | `NOTIFY_EMAIL_1`, `NOTIFY_EMAIL_2` | Who gets alerts and the daily report |
 | `TRUST_PROXY_HOPS` | Reverse proxies in front of the API. Use 2 for Coolify plus the bundled nginx |

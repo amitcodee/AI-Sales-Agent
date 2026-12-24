@@ -64,7 +64,7 @@ const setup = async (dbName) => {
     SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.server.address().port), SMTP_SECURE: 'false', SMTP_USER: '',
     SMTP_FROM_NAME: 'Sam Seller', SMTP_FROM_EMAIL: 'sam@seller.test', IMAP_HOST: '',
     NOTIFY_EMAIL_1: 'boss@seller.test', NOTIFY_EMAIL_2: 'ops@seller.test',
-    DAILY_EMAIL_LIMIT: '50', PER_DOMAIN_HOURLY_LIMIT: '5',
+    API_RATE_LIMIT_MAX: '100000', DAILY_EMAIL_LIMIT: '50', PER_DOMAIN_HOURLY_LIMIT: '5',
   });
 
   const dns = require('dns').promises;

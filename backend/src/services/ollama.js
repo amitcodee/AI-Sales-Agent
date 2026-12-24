@@ -1,5 +1,6 @@
 const config = require('../config/env');
 const settings = require('./settings');
+const providers = require('./ai-providers');
 
 const CLASSIFICATIONS = [
   'positive', 'negative', 'interested', 'not_interested', 'more_info', 'pricing_request',
@@ -64,6 +65,15 @@ class OllamaService {
     this.timeout = config.ollama.timeout;
   }
 
+  // True when Settings hands the writing to a paid platform instead.
+  isReplaced() {
+    return config.ai.writing && Boolean(providers.current());
+  }
+
+  async canWrite() {
+    return this.isReplaced() || this.isAvailable();
+  }
+
   async isAvailable() {
     try {
       const response = await fetch(`${this.baseUrl}/api/version`, {
@@ -76,6 +86,11 @@ class OllamaService {
   }
 
   async generate(prompt, options = {}) {
+    // Every prompt that sets a format also describes the JSON it wants.
+    if (options.format && this.isReplaced()) {
+      return providers.ask({ prompt, system: options.system || 'Answer with valid JSON only.' });
+    }
+
     const { model, temperature = 0.7, maxTokens = 2048, system, format } = options;
     const saved = await settings.getEdited('ollama_config');
 

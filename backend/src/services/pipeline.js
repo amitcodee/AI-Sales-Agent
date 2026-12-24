@@ -9,6 +9,7 @@ const smtp = require('./smtp');
 const imap = require('./imap');
 const notifications = require('./notification');
 const discovery = require('./discovery');
+const aiDiscovery = require('./ai-discovery');
 const { createLeads } = require('./leads');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -62,7 +63,7 @@ const runJob = async (name, fn) => {
 
 // ---------------------------------------------------------------- leads
 
-const GOOD_SOURCES = ['directory', 'openstreetmap', 'referral', 'linkedin', 'manual', 'manual_entry'];
+const GOOD_SOURCES = ['directory', 'openstreetmap', 'ai_search', 'referral', 'linkedin', 'manual', 'manual_entry'];
 
 const scoreLead = (lead, targetIndustries, targetLocations) => {
   const reasons = [];
@@ -744,7 +745,7 @@ const advanceLead = async (leadId, { force = false } = {}) => {
 };
 
 const runPipeline = ({ limit = 5 } = {}) => runJob('lead_pipeline', async () => {
-  if (!await ollama.isAvailable()) throw fail(503, 'Ollama is not reachable');
+  if (!await ollama.canWrite()) throw fail(503, 'Ollama is not reachable');
   // Leads that got stuck are retried once a day.
   const { rows } = await db.query(
     `SELECT l.id, l.company_name FROM leads l
@@ -771,11 +772,62 @@ const discoverLeads = () => runJob('lead_discovery', async () => {
   const cfg = await settings.get('lead_discovery_config', {});
   const areas = asList(cfg?.areas);
   const categories = asList(cfg?.categories);
+  const businesses = asList(cfg?.businesses);
+  const useAi = ['ai', 'both'].includes(cfg?.source);
+  const useMap = cfg?.source !== 'ai';
   if (cfg?.enabled !== true) return { processed: 0, skipped: 'discovery is turned off in Settings' };
-  if (areas.length === 0 || categories.length === 0) return { processed: 0, skipped: 'no areas or categories set' };
-  const { leads, ...result } = await createLeads(await discovery.discover({ areas, categories, limit: cfg.limit }), 'openstreetmap');
-  for (const lead of leads) await notify('notifyNewLead', lead);
-  return { processed: result.created, ...result };
+  if (areas.length === 0) return { processed: 0, skipped: 'no locations set' };
+  if ((!useAi || businesses.length === 0) && (!useMap || categories.length === 0)) {
+    return { processed: 0, skipped: 'no business types set' };
+  }
+
+  const total = { created: 0, duplicates: 0, emails: 0, errors: [] };
+  const failures = [];
+  let searches = 0;
+  const importFrom = async (find, onCreated) => {
+    searches++;
+    try {
+      const found = await find();
+      const { leads, ...result } = await createLeads(found);
+      total.created += result.created;
+      total.duplicates += result.duplicates;
+      total.errors.push(...result.errors);
+      for (const lead of leads) {
+        await onCreated?.(lead, found);
+        await notify('notifyNewLead', lead);
+      }
+    } catch (err) {
+      failures.push(err);
+      total.errors.push({ error: err.message });
+    }
+  };
+
+  // One place failing must not lose the others.
+  for (const area of areas) {
+    if (useMap && categories.length > 0) {
+      await importFrom(() => discovery.discover({ areas: [area], categories, limit: cfg.limit }));
+    }
+    if (useAi && businesses.length > 0) {
+      const { rows } = await db.query(
+        'SELECT website FROM leads WHERE website IS NOT NULL AND LOWER(location_city) = LOWER($1) ORDER BY created_at DESC LIMIT 100', [area]
+      );
+      await importFrom(
+        () => aiDiscovery.search({ area, businesses, limit: cfg.limit, known: rows.map((r) => r.website) }),
+        async (lead, found) => {
+          const contact = await aiDiscovery.confirmEmail(found.find((f) => f.company_name === lead.company_name) || {});
+          if (!contact || await smtp.checkSuppression(contact.email)) return;
+          const { rowCount } = await db.query(
+            `INSERT INTO contacts (lead_id, full_name, email, source, source_url)
+             VALUES ($1, $2, $3, 'ai_search', $4) ON CONFLICT DO NOTHING`,
+            [lead.id, contact.name, contact.email, contact.source_url]
+          );
+          total.emails += rowCount;
+        }
+      );
+    }
+  }
+  if (failures.length > 0 && failures.length === searches) throw failures[0];
+  return { processed: total.created, ...total };
 });
 
 const sendDailyReport = () => runJob('daily_report', async () => {

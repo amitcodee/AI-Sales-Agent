@@ -216,6 +216,118 @@ test('discovery is off by default and imports from OpenStreetMap when on', async
   assert.equal((await t.one("SELECT location_city FROM leads WHERE company_name = 'Sofa Haus'")).location_city, 'Berlin');
 });
 
+test('AI platforms: each request format, key check and answer', async () => {
+  const http = require('http');
+  const { PROVIDERS, ask } = require('../src/services/ai-providers');
+  const config = require('../src/config/env');
+  const seen = [];
+  const paused = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : null;
+    seen.push({ url: req.url, headers: req.headers, body });
+    const json = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    const key = req.headers['x-api-key'] || req.headers['x-goog-api-key'] || req.headers.authorization?.replace('Bearer ', '');
+    if (key !== 'good') return json({ error: { type: 'authentication_error', message: 'bad key' } }, 401);
+    if (req.method === 'GET') {
+      if (req.url.startsWith('/v1beta')) return json({ models: [{ name: 'models/gemini-x', supportedGenerationMethods: ['generateContent'] }, { name: 'models/embedding-1' }] });
+      return json({ data: [{ id: 'gpt-x' }, { id: 'text-embedding-3' }], has_more: false });
+    }
+    if (req.url === '/v1beta/interactions') return json({ steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text: 'answer' }] }] });
+    if (req.url === '/v1/messages') {
+      if (paused.push(1) === 1) return json({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'looking' }] });
+      return json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'answer' }] });
+    }
+    json({ status: 'completed', output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'answer' }] }] });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const bases = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, p.base]));
+  try {
+    for (const [id, provider] of Object.entries(PROVIDERS)) {
+      provider.base = `http://127.0.0.1:${server.address().port}`;
+      const models = (key) => t.call('POST', '/settings/connections/ai/models', { provider: id, key });
+      assert.equal((await models('wrong')).status, 502, id);
+      assert.ok((await models('good')).body.models.length > 0, id);
+      const saved = await t.call('PUT', '/settings/connections/ai', { provider: id, key: 'good', model: 'm1' });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.body.ai.providers.find((p) => p.id === id).has_key, true);
+      assert.ok(!JSON.stringify(saved.body).includes('"good"'));
+      assert.deepEqual(await ask({ system: 's', prompt: 'p', search: true }), { text: 'answer', model: 'm1' }, id);
+      assert.equal(seen.at(-1).body.model, 'm1');
+      assert.equal(seen.at(-1).body.tools.length, 1);
+      await ask({ system: 's', prompt: 'p' });
+      assert.equal(seen.at(-1).body.tools, undefined);
+    }
+    assert.equal(Object.keys(config.ai.keys).length, 5);
+    // Without a key it is off; the other keys stay.
+    const off = (await t.call('PUT', '/settings/connections/ai', { provider: 'openai', remove_key: true })).body.ai;
+    assert.equal(off.provider, '');
+    assert.equal(off.providers.filter((p) => p.has_key).length, 4);
+    assert.equal((await t.call('PUT', '/settings/connections/ai', { provider: 'openai' })).status, 400);
+    assert.equal((await t.call('PUT', '/settings/connections/ai', { provider: 'nope', key: 'x' })).status, 400);
+  } finally {
+    for (const [id, base] of Object.entries(bases)) PROVIDERS[id].base = base;
+    server.close();
+  }
+});
+
+test('AI discovery: from a location to a sent email, without invented addresses', async () => {
+  const { PROVIDERS } = require('../src/services/ai-providers');
+  const original = PROVIDERS.openai.ask;
+  const prompts = [];
+  const site = t.siteUrl;
+  t.site.pages['/'] = '<title>Holz</title><p>Tables made in Munich</p>';
+  t.site.pages['/kontakt'] = '<p>Write to anna@holz.test</p>';
+  const list = { businesses: [
+    { company_name: 'Holz Real', website: site, industry: 'furniture', city: 'Munich', country: 'Germany', email: 'anna@holz.test', email_source_url: `${site}/kontakt` },
+    { company_name: 'Invented Mail', website: 'https://invented.test', email: 'ceo@invented.test', email_source_url: `${site}/kontakt` },
+    { company_name: 'Only Facebook', website: 'https://www.facebook.com/x' },
+    { company_name: '' }, null] };
+  PROVIDERS.openai.ask = async (_id, options) => {
+    prompts.push(options);
+    if (options.search) {
+      if (options.prompt.includes('Location: Nowhere')) throw new Error('search failed');
+      return `Here you go:\n${JSON.stringify(list)}`;
+    }
+    return JSON.stringify(options.prompt.startsWith('Analyze')
+      ? { summary: 'Makes tables' } : { subject: 'Your tables', body: 'Hello Anna, nice tables.' });
+  };
+  await t.db.query('DELETE FROM leads WHERE website LIKE $1', [`${site}%`]);
+  await t.call('PUT', '/settings/connections/ai', { provider: 'openai', key: 'k', writing: true });
+  await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['Nowhere', 'Munich'], businesses: ['furniture shops'], limit: 5 });
+  await setSetting('auto_send_enabled', true);
+  await setSetting('target_industries', []);
+  await setSetting('target_locations', []);
+  try {
+    const { status, body } = await t.hook('discover');
+    assert.equal(status, 200);
+    assert.equal(body.created, 2);
+    assert.equal(body.emails, 1);
+    assert.equal(body.errors.length, 1);
+    assert.equal(await t.one("SELECT 1 FROM contacts WHERE email = 'ceo@invented.test'"), undefined);
+
+    const lead = await t.one("SELECT * FROM leads WHERE company_name = 'Holz Real'");
+    const run = await t.call('POST', `/pipeline/leads/${lead.id}/run`);
+    assert.equal(run.body.message.status, 'approved');
+    assert.equal(run.body.message.to_email, 'anna@holz.test');
+    const before = t.mail.sent.length;
+    assert.equal((await t.call('POST', `/pipeline/messages/${run.body.message.id}/send`)).status, 200);
+    assert.ok(t.mail.sent.slice(before).some((m) => m.to.text === 'anna@holz.test'));
+
+    // The next run names what we have, so that it is not paid for twice.
+    await t.hook('discover');
+    assert.ok(prompts.filter((p) => p.search).at(-1).prompt.includes(site));
+
+    await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['Nowhere'], businesses: ['x'], limit: 5 });
+    assert.equal((await t.hook('discover')).status, 500);
+  } finally {
+    PROVIDERS.openai.ask = original;
+    await t.call('PUT', '/settings/connections/ai', { provider: 'openai', remove_key: true });
+    await setSetting('auto_send_enabled', false);
+  }
+});
+
 test('daily report and workflow failures reach both admins', async () => {
   await t.hook('daily-report');
   assert.match(t.mail.sent.at(-1).to.text, /boss@seller.test, ops@seller.test/);

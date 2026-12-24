@@ -11,19 +11,20 @@
     "db:seed": "node src/utils/db-seed.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.1",
     "express-rate-limit": "^7.4.1",
     "helmet": "^8.0.0",
+    "htmlparser2": "^12.0.0",
     "imapflow": "^1.0.165",
     "jsonwebtoken": "^9.0.2",
     "mailparser": "^3.15.9",
     "nodemailer": "^11.1.0",
     "pg": "^8.13.1",
-    "validator": "^13.12.0",
-    "htmlparser2": "^12.0.0"
+    "validator": "^13.12.0"
   },
   "devDependencies": {
     "embedded-postgres": "^19.0.0-beta.20",

@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const config = require('./config/env');
 const db = require('./config/database');
+const connections = require('./services/connections');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -88,6 +89,7 @@ const initDatabase = async () => {
   for (;;) {
     try {
       await db.autoInit();
+      await connections.load();
       console.log('Database ready');
       return;
     } catch (err) {

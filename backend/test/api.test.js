@@ -60,11 +60,69 @@ test('integration tests update one row per type', async () => {
   assert.equal((await t.call('GET', '/integrations')).body.integrations.length, 2);
 });
 
+test('connections: saved encrypted, applied at once, passwords never returned', async () => {
+  const connections = require('../src/services/connections');
+  const config = require('../src/config/env');
+  const put = (section, body) => t.call('PUT', `/settings/connections/${section}`, body);
+  const before = (await t.call('GET', '/settings/connections')).body;
+  assert.equal(before.smtp.source, 'server');
+
+  const imap = { host: 'IMAP.seller.test', port: 993, secure: true, user: 'sam@seller.test', password: 's3cret pass', mailbox: '' };
+  const saved = await put('imap', imap);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.imap, {
+    host: 'imap.seller.test', port: 993, secure: true, user: 'sam@seller.test', mailbox: 'INBOX', has_password: true, source: 'dashboard',
+  });
+  assert.equal(config.imap.password, 's3cret pass');
+  const stored = JSON.stringify(await t.one("SELECT * FROM settings WHERE key = 'connections'"));
+  assert.ok(!stored.includes('s3cret'));
+  for (const path of ['/settings', '/settings/connections']) {
+    const { password } = (await t.one("SELECT value->'imap' AS imap FROM settings WHERE key = 'connections'")).imap;
+    const body = JSON.stringify((await t.call('GET', path)).body);
+    assert.ok(!body.includes('s3cret') && !body.includes(password), path);
+  }
+
+  // An empty password keeps the old one, but never for another server or user.
+  assert.equal((await put('imap', { ...imap, password: '', port: 143, secure: false })).status, 200);
+  assert.equal(config.imap.password, 's3cret pass');
+  assert.equal((await put('imap', { ...imap, password: '', host: 'evil.test' })).status, 400);
+  assert.equal((await put('imap', { ...imap, password: '', user: 'other' })).status, 400);
+
+  // Saving SMTP leaves IMAP alone and is used for the next email.
+  const { smtp } = before;
+  assert.equal((await put('smtp', { ...smtp, fromName: 'New Name' })).status, 200);
+  assert.equal(config.imap.host, 'imap.seller.test');
+  assert.equal((await t.call('POST', '/integrations/test/smtp/send', { to_email: 'me@seller.test' })).body.success, true);
+  assert.equal(t.mail.sent.at(-1).from.value[0].name, 'New Name');
+
+  // Survives a restart.
+  config.imap.host = '';
+  await connections.load();
+  assert.equal(config.imap.host, 'imap.seller.test');
+  assert.equal(config.imap.password, 's3cret pass');
+
+  assert.equal((await put('smtp', { ...smtp, port: 0 })).status, 400);
+  assert.equal((await put('smtp', { ...smtp, host: 'http://x' })).status, 400);
+  assert.equal((await put('notifications', { email1: 'nope' })).status, 400);
+  assert.equal((await put('nope', {})).status, 404);
+  assert.equal((await t.call('PUT', '/settings', { settings: { connections: {} } })).status, 400);
+  assert.equal((await t.call('PUT', '/settings/connections', { value: {} })).status, 400);
+  assert.equal((await put('ollama', { model: 'other:1b' })).body.ollama.model, 'other:1b');
+  assert.equal((await put('ollama', { model: '' })).body.ollama.model, 'fake');
+
+  // Clearing the host returns to the environment variables.
+  assert.equal((await put('smtp', { host: '' })).body.smtp.fromName, 'Sam Seller');
+  assert.equal((await put('imap', { host: '' })).body.imap.source, 'server');
+  assert.equal(config.imap.password, '');
+});
+
 test('viewers are read-only', async () => {
   await t.db.query("UPDATE users SET role = 'viewer'");
   assert.equal((await t.call('GET', '/leads')).status, 200);
   assert.equal((await t.call('POST', '/leads', { company_name: 'X' })).status, 403);
   assert.equal((await t.call('POST', '/pipeline/jobs/send-queue')).status, 403);
+  assert.equal((await t.call('GET', '/settings/connections')).status, 403);
+  assert.equal((await t.call('PUT', '/settings/connections/smtp', { host: '' })).status, 403);
   await t.db.query("UPDATE users SET role = 'admin'");
 });
 

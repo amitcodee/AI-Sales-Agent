@@ -10,6 +10,12 @@ class SmtpService {
     this.transporter = null;
   }
 
+  // After the mail settings change.
+  reset() {
+    this.transporter?.close();
+    this.transporter = null;
+  }
+
   getTransporter() {
     if (!this.transporter && config.smtp.host) {
       this.transporter = nodemailer.createTransport({
@@ -17,6 +23,7 @@ class SmtpService {
         port: config.smtp.port,
         secure: config.smtp.secure,
         auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.password } : undefined,
+        connectionTimeout: 15000,
         pool: true,
         maxConnections: 3,
         maxMessages: 10,
@@ -70,7 +77,7 @@ class SmtpService {
   async sendEmail(message, { inReplyTo, references } = {}) {
     const transporter = this.getTransporter();
     if (!transporter) {
-      throw Object.assign(new Error('SMTP not configured. Set SMTP_HOST in .env'), { status: 503, code: 'NOT_CONFIGURED' });
+      throw Object.assign(new Error('SMTP not configured. Add it in Settings > Connections'), { status: 503, code: 'NOT_CONFIGURED' });
     }
 
     const toEmail = message.to_email.toLowerCase();

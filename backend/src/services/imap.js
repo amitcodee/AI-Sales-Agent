@@ -22,7 +22,7 @@ const stripQuoted = (text) => {
 class ImapService {
   createClient() {
     if (!config.imap.host) {
-      throw Object.assign(new Error('IMAP not configured. Set IMAP_HOST in .env'), { status: 503 });
+      throw Object.assign(new Error('IMAP not configured. Add it in Settings > Connections'), { status: 503 });
     }
 
     const client = new ImapFlow({
@@ -31,6 +31,7 @@ class ImapService {
       secure: config.imap.secure,
       auth: { user: config.imap.user, pass: config.imap.password },
       logger: false,
+      connectionTimeout: 15000,
     });
     // Without a listener a dropped connection would crash the process.
     client.on('error', (err) => console.error('IMAP connection error:', err.message));
