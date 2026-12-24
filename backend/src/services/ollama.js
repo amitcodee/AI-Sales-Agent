@@ -194,8 +194,8 @@ Recipient: ${data.contactName || 'Business Owner'}
 Company: ${data.companyName}
 Their Industry: ${data.industry || 'Unknown'}
 Their Website: ${data.website || 'N/A'}
-Their Problems: ${(data.painPoints || []).join(', ') || 'None identified'}
-Opportunities: ${(data.opportunities || []).join(', ') || 'General consultation'}
+About them: ${data.about || 'Unknown'}
+Measured problems on their website: ${(data.problems || []).join(', ') || 'None'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
 Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 
@@ -203,10 +203,11 @@ Requirements:
 - Subject line under 60 characters
 - Body under 150 words
 - Professional but conversational tone
-- Reference a SPECIFIC observation about their business
+- Mention something specific they do, taken from "About them"
 - Clear, low-pressure call-to-action
 - No generic AI language like "I hope this finds you well"
-- No fabricated claims about their business
+- ${data.problems?.length ? 'The measured problems above are the only faults you may mention. Explain them in plain words' : 'We found no fault with their website. Do not say or hint that anything on it is missing, slow, outdated or not mobile-friendly. Offer our service instead'}
+- No made-up facts, numbers, clients or results
 - Do not use exclamation marks excessively
 - No placeholders in square brackets
 - Do not write a sign-off or signature, one is added automatically
@@ -236,7 +237,8 @@ Days Since Last Email: ${data.daysSinceLast || 3}
 
 Requirements:
 - Reference the previous email naturally
-- Add NEW value or insight (don't just repeat)
+- Add something new instead of repeating, but no made-up facts, numbers, clients or results
+- Do not claim any problem with their website that the previous email does not mention
 - Shorter than the original email
 - Keep the same thread (use "Re: " prefix on subject)
 - Maintain professional but warm tone

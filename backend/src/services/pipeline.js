@@ -123,6 +123,15 @@ const saveResearch = async (leadId, data) => {
   return rows[0];
 };
 
+// Problems the scraper measures itself. The model sees only the page's text, so what it says
+// about layout, SEO or missing features is a guess, and must never reach an email as a fact.
+const MEASURED = {
+  hasSSL: 'Website is not served over HTTPS',
+  description: 'Homepage has no meta description',
+  hasViewport: 'Homepage has no mobile viewport tag',
+};
+const measured = (site, key) => (site[key] ? [] : [MEASURED[key]]);
+
 const researchLead = async (leadId) => {
   const lead = await getRow('leads', leadId, 'Lead');
   if (!lead.website) throw fail(422, 'This lead has no website to research');
@@ -140,9 +149,9 @@ const researchLead = async (leadId) => {
   const research = await saveResearch(leadId, {
     ...analysis,
     tech_stack: merge(site.technologies, analysis.tech_stack),
-    website_issues: merge(site.hasSSL ? [] : ['Website is not served over HTTPS'], analysis.website_issues),
-    seo_issues: merge(site.description ? [] : ['Homepage has no meta description'], analysis.seo_issues),
-    mobile_issues: merge(site.hasViewport ? [] : ['Homepage has no mobile viewport tag'], analysis.mobile_issues),
+    website_issues: measured(site, 'hasSSL'),
+    seo_issues: measured(site, 'description'),
+    mobile_issues: measured(site, 'hasViewport'),
     social_media: site.socialLinks,
     raw_data: { title: site.title, description: site.description, phones: site.phones, has_contact_form: site.hasContactForm },
   });
@@ -255,8 +264,9 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
       companyName: lead.company_name,
       industry: lead.industry,
       website: lead.website,
-      painPoints: [research.pain_points, research.website_issues, research.mobile_issues, research.seo_issues].flat().filter(Boolean),
-      opportunities: research.opportunities,
+      about: research.summary,
+      problems: [research.website_issues, research.mobile_issues, research.seo_issues].flat()
+        .filter((issue) => Object.values(MEASURED).includes(issue)),
       serviceOffered: offered,
       ourCompany: company?.name,
     });

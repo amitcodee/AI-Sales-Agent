@@ -9,6 +9,8 @@
 - Settings > Connections: enter and test the SMTP and IMAP servers, alert addresses, AI keys and models in the dashboard. Passwords and keys are stored encrypted and never sent back to the browser
 
 ### Fixed
+- Emails claimed website problems the AI model had only guessed. They now mention only problems the system measured
+- Street names and page text such as "Belmont Ave" were saved as contact names
 - Small AI models left out fields, such as the body of an email. Ollama now enforces the exact answer format, and an unusable email is retried once
 - Drafts contained "[Our Company Name]": the model is now told the name from Settings > Company
 - Drafts were signed twice, once with "[Your Name]"
