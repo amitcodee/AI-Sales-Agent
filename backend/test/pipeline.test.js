@@ -192,6 +192,34 @@ test('auto-send approves clean drafts but not ones with placeholders', async () 
   assert.deepEqual(statuses, ['approved', 'pending_approval']);
 });
 
+test('a draft with a placeholder cannot be approved by hand until it is edited', async () => {
+  n++;
+  const lead = (await t.call('POST', '/leads', { company_name: `Hand ${n}` })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `h${n}@hand${n}.test` })).body.contact;
+  t.ai.replies.push({ subject: 'S', body: 'At [Your Company] we build sites.' }, { subject: 'S', body: 'At [Your Company] we build sites.' });
+  const { message } = (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body;
+  assert.equal(message.status, 'pending_approval');
+  const refused = await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /\[Your Company\]/);
+  assert.equal((await get('email_messages', message.id)).status, 'pending_approval');
+
+  await t.call('PUT', `/messages/${message.id}`, { subject: 'S', body: 'We build sites.' });
+  assert.equal((await t.call('POST', `/pipeline/messages/${message.id}/approve`)).status, 200);
+});
+
+test('automatic mode asks for the company name, and bounces are not counted as replies', async () => {
+  await setSetting('company_info', { name: '', services: ['Websites'] });
+  assert.ok((await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
+  await setSetting('company_info', { name: 'Acme Web', services: ['Websites'] });
+  assert.ok(!(await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
+
+  const before = Number((await t.call('GET', '/analytics/overview')).body.stats.total_replies);
+  await t.db.query("INSERT INTO replies (from_email, classification, received_at) VALUES ('mailer-daemon@x.test', 'bounce', NOW()), ('away@x.test', 'out_of_office', NOW()), ('pat@x.test', 'interested', NOW())");
+  const after = Number((await t.call('GET', '/analytics/overview')).body.stats.total_replies);
+  assert.equal(after - before, 1);
+});
+
 test('unusable AI output is an error, not an empty email', async () => {
   const lead = (await t.call('POST', '/leads', { company_name: 'Bad AI' })).body.lead;
   const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: 'x@badai.test' })).body.contact;

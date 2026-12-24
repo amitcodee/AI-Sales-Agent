@@ -1,8 +1,8 @@
 # Test Report
 
-Last run: 2026-12-23, Windows 11, Node 22.
+Last run: 2026-12-24, Windows 11, Node 22.
 
-## Automated (`cd backend && npm test`): 35 of 35 pass
+## Automated (`cd backend && npm test`): 48 of 48 pass
 
 Real PostgreSQL, HTTP API and SMTP conversation. Simulated AI model, DNS and lead website.
 

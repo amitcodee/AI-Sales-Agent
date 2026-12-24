@@ -6,6 +6,10 @@ import ErrorBanner from '../components/ErrorBanner';
 import AutoMode from '../components/AutoMode';
 import { dateTime, label } from '../utils/format';
 
+// Same rule as the server: "[Your Company]" or "{{name}}" means the draft is unfinished.
+const PLACEHOLDER = /\[[^\]\n]{2,60}\]|\{\{.*?\}\}/;
+const leftover = (c) => `${c.subject || ''} ${c.body || ''}`.match(PLACEHOLDER)?.[0];
+
 export default function Approval() {
   const { data, loading, error, refetch } = useApi('/campaigns/queue/approval');
   const { busy, run } = useAction();
@@ -50,8 +54,8 @@ export default function Approval() {
             </div>
             {edit?.id !== c.message_id && c.message_id && (
               <div className="flex flex-wrap gap-2">
-                <button disabled={busy !== null} onClick={() => act(`a${c.message_id}`, () => approve(c.message_id), 'Approved')} className="btn-primary inline-flex items-center gap-1"><CheckSquare size={14} /> Approve</button>
-                <button disabled={busy !== null} onClick={() => act(`s${c.message_id}`, async () => { await approve(c.message_id); return api.post(`/pipeline/messages/${c.message_id}/send`); }, 'Email sent')} className="btn-secondary inline-flex items-center gap-1"><Send size={14} /> {busy === `s${c.message_id}` ? 'Sending...' : 'Approve and send now'}</button>
+                <button disabled={busy !== null || !!leftover(c)} title={leftover(c) ? 'Edit the email to remove the placeholder first' : undefined} onClick={() => act(`a${c.message_id}`, () => approve(c.message_id), 'Approved')} className="btn-primary inline-flex items-center gap-1"><CheckSquare size={14} /> Approve</button>
+                <button disabled={busy !== null || !!leftover(c)} title={leftover(c) ? 'Edit the email to remove the placeholder first' : undefined} onClick={() => act(`s${c.message_id}`, async () => { await approve(c.message_id); return api.post(`/pipeline/messages/${c.message_id}/send`); }, 'Email sent')} className="btn-secondary inline-flex items-center gap-1"><Send size={14} /> {busy === `s${c.message_id}` ? 'Sending...' : 'Approve and send now'}</button>
                 <button disabled={busy !== null} onClick={() => setEdit({ id: c.message_id, subject: c.subject, body: c.body })} className="btn-secondary inline-flex items-center gap-1"><Pencil size={14} /> Edit</button>
                 <button disabled={busy !== null} onClick={() => act(`r${c.message_id}`, () => api.post(`/pipeline/messages/${c.message_id}/reject`), 'Rejected')} className="btn-danger inline-flex items-center gap-1"><X size={14} /> Reject</button>
               </div>
@@ -72,12 +76,17 @@ export default function Approval() {
                 <button type="button" className="btn-secondary" onClick={() => setEdit(null)}>Cancel</button>
               </div>
             </form>
-          ) : c.subject && (
+          ) : c.subject && (<>
+            {leftover(c) && (
+              <p className="mb-3 text-sm rounded-lg p-3 bg-yellow-50 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
+                This draft still contains <strong>{leftover(c)}</strong>. Edit it before approving, or set your company name in Settings &gt; Company so new drafts do not need it.
+              </p>
+            )}
             <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 text-sm">
               <p className="font-medium mb-2">{c.subject}</p>
               <div className="text-gray-600 dark:text-gray-300 whitespace-pre-wrap">{c.body}</div>
             </div>
-          )}
+          </>)}
         </div>
       ))}
     </div>

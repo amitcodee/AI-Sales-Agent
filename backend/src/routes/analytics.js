@@ -4,6 +4,9 @@ const { authenticate } = require('../middleware/auth');
 
 const router = express.Router();
 
+// Bounces and out-of-office answers are machines talking, not people replying.
+const HUMAN_REPLY = "COALESCE(classification, '') NOT IN ('bounce', 'out_of_office')";
+
 // GET /api/analytics/overview - Dashboard stats
 router.get('/overview', authenticate, async (req, res, next) => {
   try {
@@ -21,7 +24,7 @@ router.get('/overview', authenticate, async (req, res, next) => {
         (SELECT COUNT(*) FROM email_campaigns) AS total_campaigns,
         (SELECT COUNT(*) FROM email_messages WHERE status = 'sent') AS emails_sent,
         (SELECT COUNT(*) FROM email_messages WHERE status = 'bounced') AS emails_bounced,
-        (SELECT COUNT(*) FROM replies) AS total_replies,
+        (SELECT COUNT(*) FROM replies WHERE ${HUMAN_REPLY}) AS total_replies,
         (SELECT COUNT(*) FROM replies WHERE sentiment = 'positive') AS positive_replies,
         (SELECT COUNT(*) FROM replies WHERE sentiment = 'negative') AS negative_replies,
         (SELECT COUNT(*) FROM meetings) AS total_meetings,
@@ -91,7 +94,7 @@ router.get('/daily', authenticate, async (req, res, next) => {
       ) sent ON d.date = sent.date
       LEFT JOIN (
         SELECT DATE(received_at) AS date, COUNT(*) AS count FROM replies
-        WHERE received_at >= CURRENT_DATE - $1::integer * INTERVAL '1 day'
+        WHERE ${HUMAN_REPLY} AND received_at >= CURRENT_DATE - $1::integer * INTERVAL '1 day'
         GROUP BY DATE(received_at)
       ) replies ON d.date = replies.date
       LEFT JOIN (
@@ -123,7 +126,7 @@ router.get('/reply-rates', authenticate, async (req, res, next) => {
           END, 1
         ) AS reply_rate
       FROM email_messages em
-      LEFT JOIN replies r ON r.message_id = em.id
+      LEFT JOIN replies r ON r.message_id = em.id AND ${HUMAN_REPLY.replace(/classification/g, 'r.classification')}
       WHERE em.status = 'sent'
       GROUP BY em.email_type
     `);

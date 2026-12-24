@@ -316,6 +316,10 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
 };
 
 const approveMessage = async (messageId, userId = null) => {
+  // A draft with "[Your Company]" left in it must never reach a prospect, even by hand.
+  const draft = await db.query('SELECT subject, body FROM email_messages WHERE id = $1', [messageId]);
+  const leftover = draft.rows[0] && `${draft.rows[0].subject} ${draft.rows[0].body}`.match(PLACEHOLDER);
+  if (leftover) throw fail(409, `Edit the email first: it still contains the placeholder ${leftover[0]}`);
   const { rows } = await db.query(
     `UPDATE email_messages SET status = 'approved', error_message = NULL
      WHERE id = $1 AND status IN ('draft', 'pending_approval', 'failed') AND sent_at IS NULL RETURNING *`, [messageId]
@@ -336,6 +340,8 @@ const getAutomatic = async () => {
   if (!config.smtp.host || (config.smtp.user && !config.smtp.password)) missing.push('Outgoing mail (Settings > Connections)');
   if (!config.imap.host || !config.imap.password) missing.push('Incoming mail (Settings > Connections)');
   if (asList(discover?.areas).length === 0) missing.push('Locations to search (Settings > Leads)');
+  const company = await settings.get('company_info', {});
+  if (!company?.name?.trim()) missing.push('Your company name (Settings > Company)');
   const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM email_messages WHERE status = 'pending_approval'");
   return { enabled: await settings.isAutoSendEnabled(), waiting: rows[0].n, missing, daily_limit: (await settings.getSendLimits()).daily };
 };

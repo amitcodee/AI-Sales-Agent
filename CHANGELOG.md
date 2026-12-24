@@ -12,6 +12,9 @@
 - Settings > Connections: enter and test the SMTP and IMAP servers, alert addresses, AI keys and models in the dashboard. Passwords and keys are stored encrypted and never sent back to the browser
 
 ### Fixed
+- A draft that still contains a placeholder such as "[Your Company]" can no longer be approved, not even by hand. The Approval Queue says what to edit, and automatic mode lists a missing company name under "Still needed"
+- Bounces and out-of-office answers were counted as replies, which made the reply rate look higher than it was
+- Disabled grey and red buttons looked clickable
 - Overlong email subjects are shortened
 - On a slow server the lead pipeline could outlast the time n8n waits and be reported as failed
 - Meeting alerts now show the time the client asked for
