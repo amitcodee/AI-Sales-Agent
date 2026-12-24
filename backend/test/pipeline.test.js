@@ -465,3 +465,16 @@ test('the pipeline stops taking leads when its time is up', async () => {
   for (const name of ['Slow A', 'Slow B']) await t.call('POST', '/leads', { company_name: name });
   assert.equal((await pipeline.runPipeline({ time: 0 })).processed, 1);
 });
+
+test('overlong subjects are shortened', async () => {
+  const ollama = require('../src/services/ollama');
+  const subjectOf = async (subject) => {
+    t.ai.replies.push({ subject, body: 'Hello, text.' });
+    return (await ollama.generateColdEmail({ companyName: 'X' })).subject;
+  };
+  assert.equal(await subjectOf('A website for your bakery'), 'A website for your bakery');
+  assert.equal(await subjectOf("Need help with your bakery website? We can assist you with design and mobile-friendliness issues. Let's talk!"), 'Need help with your bakery website?');
+  assert.equal(await subjectOf('New Website Design Options for Anderson Landscapes - Austin, TX landscaping company with over 27 years of experience'), 'New Website Design Options for Anderson Landscapes');
+  const cut = await subjectOf('word '.repeat(40).trim());
+  assert.ok(cut.length <= 70 && cut.endsWith('word'));
+});

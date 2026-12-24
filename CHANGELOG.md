@@ -12,6 +12,7 @@
 - Settings > Connections: enter and test the SMTP and IMAP servers, alert addresses, AI keys and models in the dashboard. Passwords and keys are stored encrypted and never sent back to the browser
 
 ### Fixed
+- Overlong email subjects are shortened
 - On a slow server the lead pipeline could outlast the time n8n waits and be reported as failed
 - Meeting alerts now show the time the client asked for
 - Emails claimed website problems the AI model had only guessed. They now mention only problems the system measured

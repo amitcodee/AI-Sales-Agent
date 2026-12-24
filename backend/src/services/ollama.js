@@ -50,6 +50,14 @@ const toList = (value) => (Array.isArray(value) ? value : value ? [value] : [])
 // The app adds the real signature. Models write their own anyway, often with "[Your Name]".
 const SIGN_OFF = /\n\s*(best|kind|warm) regards,?\s*(\n[^\n]{0,60}){0,4}$|\n\s*(best|regards|sincerely|cheers|thanks|thank you),?[ \t]*(\n[^\n]{0,60}){0,4}$/i;
 
+// Small models ignore the length limit and put half the email into the subject.
+const shortSubject = (subject, max = 70) => {
+  if (subject.length <= max) return subject;
+  const first = subject.split(/\s+[-–—|]\s+|(?<=[?!])\s+/)[0];
+  if (first.length <= max && first.length >= 15) return first;
+  return subject.substring(0, max + 1).replace(/\s+\S*$/, '').replace(/[\s,;:–—-]+$/, '');
+};
+
 const parseEmail = (text) => {
   const data = parseJson(text);
   const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
@@ -146,6 +154,7 @@ class OllamaService {
       const email = parseEmail(result.text);
       // Small models still greet "[Business Owner]" when there is no name.
       if (email) email.body = email.body.replace(/^\s*(?:hi|hello|hey|dear)\s+(?:\[[^\]\n]*\]|business owner|name unknown)[ \t]*[,:!]?/i, 'Hello,');
+      if (email) email.subject = shortSubject(email.subject);
       return { result, email };
     };
     let done = await attempt();
