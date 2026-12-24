@@ -10,6 +10,24 @@ const RESEARCH_LISTS = [
   'website_issues', 'seo_issues', 'mobile_issues', 'missing_features',
 ];
 
+// Ollama enforces these. Asked only for "JSON", small models leave out fields.
+const TEXT = { type: 'string' };
+const LIST = { type: 'array', items: TEXT };
+const FLAG = { type: 'boolean' };
+const schema = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
+const EMAIL_SCHEMA = schema({ subject: TEXT, body: TEXT });
+const RESEARCH_SCHEMA = schema({ summary: TEXT, ...Object.fromEntries(RESEARCH_LISTS.map((key) => [key, LIST])) });
+const REPLY_SCHEMA = schema({
+  classification: { type: 'string', enum: CLASSIFICATIONS },
+  sentiment: { type: 'string', enum: ['positive', 'neutral', 'negative'] },
+  has_meeting_intent: FLAG,
+  summary: TEXT,
+});
+const MEETING_SCHEMA = schema({
+  has_meeting: FLAG, meeting_type: TEXT, status: TEXT, proposed_dates: LIST,
+  time_zone: { type: ['string', 'null'] }, meeting_link: { type: ['string', 'null'] }, notes: TEXT,
+});
+
 const upstreamError = (message) => Object.assign(new Error(message), { status: 502 });
 
 // Models return stray text around the JSON, or values of the wrong type. Nothing below trusts the shape.
@@ -32,8 +50,7 @@ const parseEmail = (text) => {
   const data = parseJson(text);
   const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
   const body = toText(data?.body);
-  if (!subject || !body) throw upstreamError('The AI model did not return a usable email. Try again.');
-  return { subject, body };
+  return subject && body ? { subject, body } : null;
 };
 
 
@@ -56,7 +73,7 @@ class OllamaService {
   }
 
   async generate(prompt, options = {}) {
-    const { model, temperature = 0.7, maxTokens = 2048, system, json = false } = options;
+    const { model, temperature = 0.7, maxTokens = 2048, system, format } = options;
     const saved = await settings.getEdited('ollama_config');
 
     const body = {
@@ -69,8 +86,8 @@ class OllamaService {
       },
     };
 
-    if (json) {
-      body.format = 'json';
+    if (format) {
+      body.format = format;
     }
 
     if (system) {
@@ -105,6 +122,17 @@ class OllamaService {
     };
   }
 
+  async generateEmail(prompt, system) {
+    const attempt = async () => {
+      const result = await this.generate(prompt, { system, temperature: 0.7, format: EMAIL_SCHEMA });
+      return { result, email: parseEmail(result.text) };
+    };
+    let done = await attempt();
+    if (!done.email) done = await attempt();
+    if (!done.email) throw upstreamError('The AI model did not return a usable email. Try again.');
+    return { ...done.email, ai_model_used: done.result.model };
+  }
+
   async generateResearchSummary(businessData) {
     const prompt = `Analyze this business information and provide a structured assessment.
 
@@ -132,7 +160,7 @@ Respond ONLY with valid JSON, no other text.`;
     const result = await this.generate(prompt, {
       system: 'You are a business analyst. Analyze businesses objectively. Only report confirmed issues, never fabricate problems. Output valid JSON only.',
       temperature: 0.3,
-      json: true,
+      format: RESEARCH_SCHEMA,
     });
 
     const data = parseJson(result.text) || { summary: result.text };
@@ -172,13 +200,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    const result = await this.generate(prompt, {
-      system: 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.',
-      temperature: 0.7,
-      json: true,
-    });
-
-    return { ...parseEmail(result.text), ai_model_used: result.model };
+    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.');
   }
 
   async generateFollowUp(data) {
@@ -211,13 +233,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    const result = await this.generate(prompt, {
-      system: 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.',
-      temperature: 0.7,
-      json: true,
-    });
-
-    return { ...parseEmail(result.text), ai_model_used: result.model };
+    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.');
   }
 
   async classifyReply(replyText, originalContext) {
@@ -258,7 +274,7 @@ Respond ONLY with valid JSON.`;
     const result = await this.generate(prompt, {
       system: 'You are an email analyst. Classify email replies accurately. Do not interpret out-of-office as interest. Output valid JSON only.',
       temperature: 0.2,
-      json: true,
+      format: REPLY_SCHEMA,
     });
 
     const data = parseJson(result.text) || {};
@@ -302,7 +318,7 @@ Respond ONLY with valid JSON. Only set "confirmed" if there is clear confirmatio
     const result = await this.generate(prompt, {
       system: 'You are a scheduling assistant. Extract meeting details accurately. Never assume confirmation without evidence. Output valid JSON only.',
       temperature: 0.2,
-      json: true,
+      format: MEETING_SCHEMA,
     });
 
     const data = parseJson(result.text) || {};

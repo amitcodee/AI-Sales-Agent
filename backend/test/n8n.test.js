@@ -21,7 +21,10 @@ test('every n8n workflow is connected and calls an existing endpoint with the se
     for (const { parameters: p } of calls) {
       assert.equal(p.method, 'POST', `${file}: n8n defaults to GET`);
       assert.ok(routes.has(p.url.split('/api/webhooks')[1]), `${file}: ${p.url}`);
-      assert.equal(p.headerParameters.parameters[0].name, 'X-Webhook-Secret', file);
+      assert.ok(!JSON.stringify(p).includes('$env'), `${file}: n8n blocks $env by default`);
+      // Webhook workflows pass on the caller's secret. The others use the stored credential.
+      if (nodes.some((n) => n.type.endsWith('.webhook'))) assert.equal(p.headerParameters.parameters[0].name, 'X-Webhook-Secret', file);
+      else assert.equal(p.genericAuthType, 'httpHeaderAuth', file);
     }
   }
 });

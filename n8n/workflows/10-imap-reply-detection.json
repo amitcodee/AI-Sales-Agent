@@ -32,16 +32,9 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/check-inbox",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "X-Webhook-Secret",
-              "value": "={{ $env.WEBHOOK_SECRET }}"
-            }
-          ]
-        },
+        "url": "http://ai-sales-backend:3001/api/webhooks/check-inbox",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={}",

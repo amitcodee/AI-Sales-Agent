@@ -190,7 +190,7 @@ test('auto-send approves clean drafts but not ones with placeholders', async () 
 test('unusable AI output is an error, not an empty email', async () => {
   const lead = (await t.call('POST', '/leads', { company_name: 'Bad AI' })).body.lead;
   const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: 'x@badai.test' })).body.contact;
-  t.ai.replies.push('I cannot { do } that');
+  t.ai.replies.push('I cannot { do } that', { subject: 'No body' });
   assert.equal((await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).status, 502);
   assert.equal(await t.one('SELECT 1 FROM email_campaigns WHERE contact_id = $1', [contact.id]), undefined);
 });

@@ -25,16 +25,9 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/notify-admin",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "X-Webhook-Secret",
-              "value": "={{ $env.WEBHOOK_SECRET }}"
-            }
-          ]
-        },
+        "url": "http://ai-sales-backend:3001/api/webhooks/notify-admin",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ type: 'workflow_failure', payload: { workflow_name: $json.workflow?.name, error_message: $json.execution?.error?.message || $json.trigger?.error?.message, execution_url: $json.execution?.url } }) }}",

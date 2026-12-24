@@ -4,19 +4,20 @@ The workflows only call the Sales Agent API. They need no database, SMTP, IMAP o
 
 If you imported an earlier version, delete those workflows first. They never worked and overlap with these.
 
-## 1. Environment variables in n8n
+## 1. Credential and address
 
-| Variable | Value |
+Create one credential of type **Header Auth** in n8n, named `Sales Agent Webhook`:
+
+| Field | Value |
 |---|---|
-| `API_BASE_URL` | Address of the backend as seen from n8n, without `/api`, e.g. `http://ai-sales-backend:3001` |
-| `WEBHOOK_SECRET` | Same value as `N8N_WEBHOOK_SECRET` in the backend's `.env` |
-| `N8N_BLOCK_ENV_ACCESS_IN_NODE` | `false`. Newer n8n versions block `$env` in workflows by default |
+| Name | `X-Webhook-Secret` |
+| Value | Same as `N8N_WEBHOOK_SECRET` (or `WEBHOOK_SECRET`) of the backend |
 
-Restart n8n afterwards.
+The workflows call `http://ai-sales-backend:3001`. That works when n8n shares a Docker network with the backend. Otherwise replace it in the files with the backend's public address before importing. No environment variables and no n8n restart are needed.
 
 ## 2. Import
 
-Import the files from `n8n/workflows/` with "Import from File". These run on a schedule and drive the pipeline:
+Import the files from `n8n/workflows/` with "Import from File", and select the credential in the "Call Backend" node of 01, 08, 09, 10, 15, 16 and 17. These run on a schedule and drive the pipeline:
 
 | File | Runs | Does |
 |---|---|---|

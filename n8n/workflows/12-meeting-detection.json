@@ -31,7 +31,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/detect-meeting",
+        "url": "http://ai-sales-backend:3001/api/webhooks/detect-meeting",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

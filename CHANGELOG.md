@@ -1,5 +1,11 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-24 - First live deployment
+
+### Fixed
+- Small AI models left out fields, such as the body of an email. Ollama now enforces the exact answer format, and an unusable email is retried once
+- The n8n workflows read their secret from environment variables, which current n8n versions block. They now use a Header Auth credential, so n8n needs no new variables and no restart
+
 ## 2026-12-23 - Working pipeline (Session 2)
 
 ### Fixed

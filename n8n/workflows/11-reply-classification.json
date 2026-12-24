@@ -31,7 +31,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.API_BASE_URL || 'http://localhost:3001' }}/api/webhooks/classify-reply",
+        "url": "http://ai-sales-backend:3001/api/webhooks/classify-reply",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
