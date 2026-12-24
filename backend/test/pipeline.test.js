@@ -475,6 +475,7 @@ test('overlong subjects are shortened', async () => {
   assert.equal(await subjectOf('A website for your bakery'), 'A website for your bakery');
   assert.equal(await subjectOf("Need help with your bakery website? We can assist you with design and mobile-friendliness issues. Let's talk!"), 'Need help with your bakery website?');
   assert.equal(await subjectOf('New Website Design Options for Anderson Landscapes - Austin, TX landscaping company with over 27 years of experience'), 'New Website Design Options for Anderson Landscapes');
+  assert.equal(await subjectOf('Excited to connect: Tailored Website Solutions for Diana Bakery in Texas'), 'Excited to connect: Tailored Website Solutions for Diana Bakery');
   const cut = await subjectOf('word '.repeat(40).trim());
   assert.ok(cut.length <= 70 && cut.endsWith('word'));
 });

@@ -55,7 +55,9 @@ const shortSubject = (subject, max = 70) => {
   if (subject.length <= max) return subject;
   const first = subject.split(/\s+[-–—|]\s+|(?<=[?!])\s+/)[0];
   if (first.length <= max && first.length >= 15) return first;
-  return subject.substring(0, max + 1).replace(/\s+\S*$/, '').replace(/[\s,;:–—-]+$/, '');
+  return subject.substring(0, max + 1).replace(/\s+\S*$/, '')
+    // Not "... for Diana Bakery in"
+    .replace(/(?:[\s,;:&–—-]+(?:in|on|at|for|of|to|with|by|from|and|or|the|a|an|our|your|&))*[\s,;:&–—-]*$/i, '');
 };
 
 const parseEmail = (text) => {
