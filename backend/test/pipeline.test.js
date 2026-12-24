@@ -415,6 +415,11 @@ test('meetings and problems reach WhatsApp, and the email says when they do not'
     await notifications.notifyBounce({ to_email: 'a@b.test', subject: 'S' }, 'gone');
     assert.equal(posts().length, 1, 'bounces stay in the email');
 
+    await notifications.notifyMeetingRequest({ ...meeting, proposed_dates: ['2026-12-29'], time_zone: 'Central time', notes: 'Call at 2 pm' });
+    assert.match(posts().at(-1).form.Body, /Call at 2 pm[\s\S]*Proposed: 2026-12-29 Central time/);
+    calls.pop();
+    calls.splice(calls.findLastIndex((c) => c.form.To), 1);
+
     // Problems: one message an hour.
     await t.db.query("DELETE FROM notifications WHERE type = 'workflow_failure'");
     await notifications.notifyError('workflow', 'down');

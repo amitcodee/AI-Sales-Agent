@@ -136,7 +136,7 @@ class NotificationService {
     return this.send(
       'meeting_request',
       `Meeting Request: ${meeting.company_name || meeting.contact_name}`,
-      `A meeting has been requested!\n\nContact: ${meeting.contact_name}\nEmail: ${meeting.contact_email}\nCompany: ${meeting.company_name || 'N/A'}\nType: ${meeting.meeting_type || 'TBD'}\nProposed: ${JSON.stringify(meeting.proposed_dates)}\nLink: ${meeting.meeting_link || 'TBD'}`,
+      `A meeting has been requested! Confirm it on the Meetings page.\n\n${meeting.notes ? `${meeting.notes}\n` : ''}Contact: ${meeting.contact_name || 'N/A'}\nEmail: ${meeting.contact_email}\nCompany: ${meeting.company_name || 'N/A'}\nType: ${meeting.meeting_type || 'TBD'}\nProposed: ${[].concat(meeting.proposed_dates || []).join(', ') || 'TBD'} ${meeting.time_zone || ''}\nLink: ${meeting.meeting_link || 'TBD'}`,
       { meeting_id: meeting.id },
       'meeting', meeting.id
     );
