@@ -438,3 +438,19 @@ test('meetings and problems reach WhatsApp, and the email says when they do not'
   }
   assert.equal(whatsapp.isReady(), false);
 });
+
+test('AI search gives every place every business category in turn', async () => {
+  const aiDiscovery = require('../src/services/ai-discovery');
+  const original = aiDiscovery.search;
+  const seen = [];
+  aiDiscovery.search = async ({ area, businesses }) => { seen.push(`${area}:${businesses.join('|')}`); return []; };
+  try {
+    await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['A', 'B'], businesses: ['x', 'y', 'z'], limit: 5 });
+    for (let run = 0; run < 3; run++) assert.equal((await t.call('POST', '/pipeline/jobs/discovery')).status, 200);
+  } finally {
+    aiDiscovery.search = original;
+    await setSetting('lead_discovery_config', { enabled: false });
+  }
+  assert.deepEqual([...seen].sort(), ['A:x', 'A:y', 'A:z', 'B:x', 'B:y', 'B:z']);
+  assert.notEqual(seen[0].split(':')[1], seen[1].split(':')[1], 'different categories in one run');
+});

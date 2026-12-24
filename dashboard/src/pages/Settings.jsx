@@ -427,7 +427,7 @@ export default function Settings() {
               </Field>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <Field title="Locations" hint={f.source === 'ai' ? 'One per line, e.g. Munich, Germany.' : 'City or region names as written locally, one per line, e.g. München.'}><textarea className="input-field" rows={4} value={f.areas} onChange={set('areas')} /></Field>
-                {f.source !== 'openstreetmap' && <Field title="Types of business" hint="One per line, in your own words, e.g. furniture shops."><textarea className="input-field" rows={4} value={f.businesses} onChange={set('businesses')} /></Field>}
+                {f.source !== 'openstreetmap' && <Field title="Types of business" hint="One category per line, in your own words, e.g. Beauty: salons, gyms, yoga studios. Each search takes one line per location, in turn."><textarea className="input-field" rows={4} value={f.businesses} onChange={set('businesses')} /></Field>}
                 {f.source !== 'ai' && <Field title="OpenStreetMap categories" hint="Tags, one per line, e.g. shop=furniture or craft=carpenter."><textarea className="input-field" rows={4} value={f.categories} onChange={set('categories')} /></Field>}
               </div>
               <Field title="Leads per location and run" hint="AI search finds at most 25."><input className="input-field w-24" type="number" min="1" max="200" required value={f.limit} onChange={set('limit')} /></Field>

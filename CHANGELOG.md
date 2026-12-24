@@ -3,6 +3,7 @@
 ## 2026-12-24 - First live deployment
 
 ### Added
+- AI lead search takes the business categories in turn, one per location and run, so that none is left out
 - WhatsApp alerts through Twilio for meetings and urgent problems (Settings > Connections)
 - Fully automatic mode: one button that finds leads, writes, approves, sends and follows up without asking
 - Leads: import from CSV or Excel (.xlsx) with column matching, preview, contacts and a list of problem rows, and export to CSV

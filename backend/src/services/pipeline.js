@@ -844,8 +844,12 @@ const discoverLeads = () => runJob('lead_discovery', async () => {
     }
   };
 
+  // Asked for many kinds of business at once, an AI returns only a few of them. So each place gets one line
+  // of the list per run, and the next line in the next run, until every place has had every line.
+  const { rows: [{ runs }] } = await db.query("SELECT COUNT(*)::int AS runs FROM workflow_executions WHERE workflow_name = 'lead_discovery'");
+
   // One place failing must not lose the others.
-  for (const area of areas) {
+  for (const [index, area] of areas.entries()) {
     if (useMap && categories.length > 0) {
       await importFrom(() => discovery.discover({ areas: [area], categories, limit: cfg.limit }));
     }
@@ -854,7 +858,7 @@ const discoverLeads = () => runJob('lead_discovery', async () => {
         'SELECT website FROM leads WHERE website IS NOT NULL AND LOWER(location_city) = LOWER($1) ORDER BY created_at DESC LIMIT 100', [area]
       );
       await importFrom(
-        () => aiDiscovery.search({ area, businesses, limit: cfg.limit, known: rows.map((r) => r.website) }),
+        () => aiDiscovery.search({ area, businesses: [businesses[(runs + index) % businesses.length]], limit: cfg.limit, known: rows.map((r) => r.website) }),
         async (lead, found) => {
           const contact = await aiDiscovery.confirmEmail(found.find((f) => f.company_name === lead.company_name) || {});
           if (!contact || await smtp.checkSuppression(contact.email)) return;
