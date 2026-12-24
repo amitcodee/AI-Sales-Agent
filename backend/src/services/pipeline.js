@@ -786,7 +786,10 @@ const advanceLead = async (leadId, { force = false } = {}) => {
   }
 };
 
-const runPipeline = ({ limit = 5 } = {}) => runJob('lead_pipeline', async () => {
+// n8n waits 15 minutes for an answer, and one lead can take several on a slow server. The rest follow in the next run.
+const PIPELINE_TIME = 8 * 60 * 1000;
+
+const runPipeline = ({ limit = 5, time = PIPELINE_TIME } = {}) => runJob('lead_pipeline', async () => {
   if (!await ollama.canWrite()) throw fail(503, 'Ollama is not reachable');
   // Leads that got stuck are retried once a day.
   const { rows } = await db.query(
@@ -798,7 +801,9 @@ const runPipeline = ({ limit = 5 } = {}) => runJob('lead_pipeline', async () => 
      ORDER BY l.qualification_score DESC, l.created_at LIMIT $1`, [Math.min(parseInt(limit, 10) || 5, 25)]
   );
   const result = { processed: 0, drafted: 0, errors: [] };
+  const started = Date.now();
   for (const lead of rows) {
+    if (result.processed > 0 && Date.now() - started >= time) break;
     try {
       const { message } = await advanceLead(lead.id);
       if (message) result.drafted++;

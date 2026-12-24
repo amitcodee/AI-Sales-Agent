@@ -459,3 +459,9 @@ test('AI search gives every place every business category in turn', async () => 
   assert.deepEqual([...seen].sort(), ['A:x', 'A:y', 'A:z', 'B:x', 'B:y', 'B:z']);
   assert.notEqual(seen[0].split(':')[1], seen[1].split(':')[1], 'different categories in one run');
 });
+
+test('the pipeline stops taking leads when its time is up', async () => {
+  const pipeline = require('../src/services/pipeline');
+  for (const name of ['Slow A', 'Slow B']) await t.call('POST', '/leads', { company_name: name });
+  assert.equal((await pipeline.runPipeline({ time: 0 })).processed, 1);
+});

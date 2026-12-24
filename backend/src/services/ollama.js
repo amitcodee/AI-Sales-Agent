@@ -142,7 +142,7 @@ class OllamaService {
 
   async generateEmail(prompt, system) {
     const attempt = async () => {
-      const result = await this.generate(prompt, { system, temperature: 0.7, format: EMAIL_SCHEMA });
+      const result = await this.generate(prompt, { system, temperature: 0.7, format: EMAIL_SCHEMA, maxTokens: 700 });
       const email = parseEmail(result.text);
       // Small models still greet "[Business Owner]" when there is no name.
       if (email) email.body = email.body.replace(/^\s*(?:hi|hello|hey|dear)\s+(?:\[[^\]\n]*\]|business owner|name unknown)[ \t]*[,:!]?/i, 'Hello,');
