@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { setup } = require('./helpers');
 
 let t;
-const EMAIL = { subject: 'Quick idea', body: 'Your site has no mobile layout.' };
+const EMAIL = { subject: 'Quick idea', body: 'Your site has no mobile layout.\n\nBest regards,\n[Your Name]' };
 const RESEARCH = { summary: 'Makes chairs', pain_points: ['Old site'], opportunities: 'Redesign' };
 const setSetting = (key, value) => t.call('PUT', `/settings/${key}`, { value });
 const get = (table, id) => t.one(`SELECT * FROM ${table} WHERE id = $1`, [id]);
@@ -56,7 +56,7 @@ test('new lead to sent email, with approval in between', async () => {
   const [draft] = (await t.call('GET', '/campaigns/queue/approval')).body.campaigns;
   assert.equal(draft.contact_email, 'mary@chairs.test', 'named person preferred over info@');
   assert.match(t.ai.prompts.at(-1), /Our Company: Seller Ltd/);
-  assert.match(draft.body, /Best regards,\nSam Seller\nSeller Ltd\n\nIf you would rather not hear/);
+  assert.match(draft.body, /^Your site has no mobile layout\.\n\nBest regards,\nSam Seller\nSeller Ltd\n\nIf you would rather not hear/);
 
   assert.equal((await t.hook('send-email', { message_id: draft.message_id })).status, 409, 'unapproved');
   assert.equal((await t.hook('send-queue')).body.processed, 0);

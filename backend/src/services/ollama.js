@@ -46,10 +46,13 @@ const toList = (value) => (Array.isArray(value) ? value : value ? [value] : [])
   .map((v) => (typeof v === 'string' ? v : JSON.stringify(v)).trim())
   .filter(Boolean);
 
+// The app adds the real signature. Models write their own anyway, often with "[Your Name]".
+const SIGN_OFF = /\n\s*(best|kind|warm) regards,?\s*(\n[^\n]{0,60}){0,4}$|\n\s*(best|regards|sincerely|cheers|thanks|thank you),?[ \t]*(\n[^\n]{0,60}){0,4}$/i;
+
 const parseEmail = (text) => {
   const data = parseJson(text);
   const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
-  const body = toText(data?.body);
+  const body = toText(data?.body).replace(SIGN_OFF, '').trim();
   return subject && body ? { subject, body } : null;
 };
 
