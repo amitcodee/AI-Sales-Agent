@@ -63,7 +63,7 @@ const runJob = async (name, fn) => {
 
 // ---------------------------------------------------------------- leads
 
-const GOOD_SOURCES = ['directory', 'openstreetmap', 'ai_search', 'referral', 'linkedin', 'manual', 'manual_entry'];
+const GOOD_SOURCES = ['directory', 'openstreetmap', 'ai_search', 'referral', 'linkedin', 'manual', 'manual_entry', 'import'];
 
 const scoreLead = (lead, targetIndustries, targetLocations) => {
   const reasons = [];

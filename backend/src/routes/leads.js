@@ -2,7 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
-const { normalizeWebsite, createLead, createLeads } = require('../services/leads');
+const { normalizeWebsite, createLead, createLeads, importRows } = require('../services/leads');
 
 const router = express.Router();
 
@@ -190,6 +190,27 @@ router.post('/bulk', authenticate, async (req, res, next) => {
 
     const { leads: _created, ...results } = await createLeads(leads, 'discovery');
     res.status(201).json(results);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/leads/import - Rows of an uploaded CSV or Excel file, sent in parts by the dashboard
+const IMPORT_MAX = 500;
+router.post('/import', authenticate, async (req, res, next) => {
+  try {
+    const { rows } = req.body;
+    if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ error: 'rows array is required' });
+    if (rows.length > IMPORT_MAX) return res.status(400).json({ error: `Send at most ${IMPORT_MAX} rows at once` });
+
+    const results = await importRows(rows);
+    await db.query(
+      'INSERT INTO activity_logs (user_id, action, entity_type, details) VALUES ($1, $2, $3, $4)',
+      [req.user.id, 'leads_imported', 'lead', JSON.stringify({
+        rows: rows.length, created: results.created, duplicates: results.duplicates, contacts: results.contacts, errors: results.errors.length,
+      })]
+    );
+    res.json(results);
   } catch (err) {
     next(err);
   }

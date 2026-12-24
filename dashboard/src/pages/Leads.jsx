@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { useApi, useAction } from '../hooks/useApi';
 import api from '../utils/api';
 import ErrorBanner from '../components/ErrorBanner';
+import LeadImport from '../components/LeadImport';
+import { downloadCsv } from '../utils/spreadsheet';
 import { label, safeUrl } from '../utils/format';
-import { Search, Plus, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
+import { Search, Plus, Upload, Download, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 
 const statusBadge = {
   new: 'badge-blue', qualified: 'badge-purple', researched: 'badge-yellow',
@@ -17,6 +19,7 @@ export default function Leads() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
 
   const params = new URLSearchParams({ page, limit: 25 });
   if (search) params.set('search', search);
@@ -36,22 +39,48 @@ export default function Leads() {
     }
   };
 
+  // Exports every lead that matches the search and status, not just this page.
+  const exportLeads = async () => {
+    const query = new URLSearchParams(params);
+    query.set('limit', 100);
+    const all = new Map();
+    for (let p = 1, last = 1; p <= last; p++) {
+      query.set('page', p);
+      const part = await api.get(`/leads?${query}`);
+      last = part.pagination.totalPages;
+      part.leads.forEach(lead => all.set(lead.id, lead));
+    }
+    const fields = ['company_name', 'website', 'industry', 'location_city', 'location_country', 'status', 'qualification_score', 'source', 'contact_count', 'created_at', 'notes'];
+    await downloadCsv('leads.csv', fields.map(label), [...all.values()].map(lead => fields.map(f => lead[f] ?? '')));
+    return all.size;
+  };
+
   const leads = data?.leads || [];
   const pagination = data?.pagination || {};
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold">Leads</h2>
           <p className="text-sm text-gray-500">
             {pagination.total || 0} total leads
           </p>
         </div>
-        <button onClick={() => setShowCreate(!showCreate)} className="btn-primary flex items-center gap-2">
-          <Plus size={16} /> Add Lead
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => run('export', exportLeads, count => `${count} leads exported`)} disabled={busy !== null || !pagination.total} className="btn-secondary flex items-center gap-2 disabled:opacity-50">
+            <Download size={16} /> {busy === 'export' ? 'Exporting...' : 'Export'}
+          </button>
+          <button onClick={() => { setShowImport(true); setShowCreate(false); }} disabled={showImport} className="btn-secondary flex items-center gap-2 disabled:opacity-50">
+            <Upload size={16} /> Import CSV / Excel
+          </button>
+          <button onClick={() => { setShowCreate(!showCreate); }} className="btn-primary flex items-center gap-2">
+            <Plus size={16} /> Add Lead
+          </button>
+        </div>
       </div>
+
+      {showImport && <LeadImport onClose={() => setShowImport(false)} onImported={() => { setPage(1); refetch(); }} />}
 
       {/* Create Form */}
       {showCreate && (

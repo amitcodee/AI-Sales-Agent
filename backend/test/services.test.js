@@ -130,3 +130,15 @@ test('SQL files in db/ and backend/sql are identical', () => {
     assert.equal(read('../sql'), read('../../db'), file);
   }
 });
+
+test('a name counts only when the address is built from it', () => {
+  const scraper = require('../src/services/scraper');
+  const guess = (email, text) => scraper.guessName(email, text);
+  for (const email of ['jane@a.test', 'jane.smith@a.test', 'jsmith@a.test', 'smith_jane2@a.test']) {
+    assert.equal(guess(email, 'Owner Bob Stone or Jane Smith'), 'Jane Smith', email);
+  }
+  assert.equal(guess('phoenixpaversandturf@gmail.test', 'Phoenix Pavers, 12 Belmont Ave'), null);
+  assert.equal(guess('smithroofing@smithroofing.test', 'Smith Roofing'), null);
+  assert.equal(guess('info@a.test', 'Jane Smith'), null);
+  assert.equal(guess('contact@a.test', 'Message Contact'), null);
+});

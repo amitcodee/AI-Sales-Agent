@@ -177,3 +177,4 @@ class EmailVerifier {
 }
 
 module.exports = new EmailVerifier();
+module.exports.ROLE_PREFIXES = ROLE_PREFIXES;

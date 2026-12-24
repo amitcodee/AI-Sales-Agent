@@ -36,6 +36,36 @@ test('leads: many without a website, duplicates, bad input', async () => {
   assert.deepEqual([bulk.body.created, bulk.body.duplicates, bulk.body.errors.length], [1, 1, 1]);
 });
 
+test('import: companies with people, repeats, bad rows and limits', async () => {
+  await t.db.query("INSERT INTO email_suppressions (email, reason) VALUES ('stop@imp.test', 'unsubscribe')");
+  const rows = [
+    { row: 2, company_name: 'Imp One', website: 'www.imp.test', email: 'Ann@Imp.test', contact_name: 'Ann', phone: 12345, tags: 'a; b', location_city: 'Tampa' },
+    { row: 3, company_name: 'Imp One', website: 'https://imp.test/', email: 'bob@imp.test' },
+    { row: 4, company_name: 'No Site', location_city: 'Austin', company_size: 'x'.repeat(80) },
+    { row: 5, company_name: 'no site', location_city: 'austin', email: 'info@nosite.test' },
+    { row: 6, website: 'nameless.test', email: 'not-an-email' },
+    { row: 7, email: 'who@else.test' },
+    { row: 8, company_name: 'Bad', website: 'javascript:alert(1)' },
+    { row: 9, company_name: 'Opted', website: 'opted.test', email: 'stop@imp.test' },
+    null,
+  ];
+  const { status, body } = await t.call('POST', '/leads/import', { rows });
+  assert.equal(status, 200);
+  assert.deepEqual([body.created, body.duplicates, body.contacts], [4, 2, 3]);
+  assert.deepEqual(body.errors.map((e) => e.row), [7, 8, undefined]);
+  assert.deepEqual(body.warnings.map((w) => w.row), [6, 9]);
+  const lead = await t.one("SELECT * FROM leads WHERE company_name = 'Imp One'");
+  assert.deepEqual([lead.source, lead.tags], ['import', ['a', 'b']]);
+  assert.equal((await t.one(`SELECT COUNT(*)::int n FROM contacts WHERE lead_id = '${lead.id}'`)).n, 2);
+  assert.ok(await t.one("SELECT 1 FROM leads WHERE company_name = 'nameless.test'"));
+
+  const again = (await t.call('POST', '/leads/import', { rows })).body;
+  assert.deepEqual([again.created, again.duplicates, again.contacts], [0, 6, 0]);
+  assert.equal((await t.call('POST', '/leads/import', { rows: Array(501).fill({}) })).status, 400);
+  assert.equal((await t.call('POST', '/leads/import', { rows: [] })).status, 400);
+  assert.equal((await t.call('POST', '/leads/import', { rows }, {})).status, 401);
+});
+
 test('every list and report endpoint answers', async () => {
   for (const path of ['/leads', '/contacts', '/research', '/campaigns', '/campaigns/queue/approval', '/messages', '/replies',
     '/meetings', '/followups', '/followups/queue/due', '/verifications', '/analytics/overview', '/analytics/pipeline',

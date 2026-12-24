@@ -65,4 +65,61 @@ const createLeads = async (inputs, defaultSource) => {
   return results;
 };
 
-module.exports = { normalizeWebsite, createLead, createLeads };
+// Column sizes in the database. Longer values are cut instead of failing the row.
+const IMPORT_FIELDS = {
+  company_name: 500, website: 1000, industry: 255, location_country: 100, location_city: 255,
+  location_full: 500, company_size: 50, business_type: 255, notes: 10000,
+};
+
+const cell = (value, max) => (value === null || value === undefined ? '' : String(value).trim().substring(0, max));
+
+const findByName = async (name, city) => {
+  const { rows } = await db.query(
+    `SELECT id FROM leads WHERE LOWER(company_name) = LOWER($1)
+       AND ($2 = '' OR location_city IS NULL OR LOWER(location_city) = LOWER($2)) LIMIT 1`, [name, city]
+  );
+  return rows[0]?.id || null;
+};
+
+// One spreadsheet row: a company, and optionally a person there. Several rows may name the same company.
+const importRow = async (input) => {
+  const data = Object.fromEntries(Object.entries(IMPORT_FIELDS).map(([field, max]) => [field, cell(input?.[field], max)]));
+  if (!data.company_name && data.website) data.company_name = new URL(normalizeWebsite(data.website)).hostname.replace(/^www\./, '');
+  if (!data.company_name) throw invalid('Company name is missing');
+  data.tags = cell(input.tags, 1000).split(/[,;]/).map((tag) => tag.trim()).filter(Boolean);
+
+  const sameName = data.website ? null : await findByName(data.company_name, data.location_city);
+  const { lead, duplicateId } = sameName ? { duplicateId: sameName } : await createLead({ ...data, source: 'import' });
+  const result = { created: Boolean(lead), contact: false };
+
+  const email = cell(input.email, 500).toLowerCase();
+  if (!email) return result;
+  if (!validator.isEmail(email)) return { ...result, warning: `"${email}" is not a valid email address, so it was left out` };
+  const blocked = await db.query('SELECT 1 FROM email_suppressions WHERE email = $1', [email]);
+  if (blocked.rows.length > 0) return { ...result, warning: `${email} has opted out or bounced, so it was left out` };
+  const { rowCount } = await db.query(
+    `INSERT INTO contacts (lead_id, full_name, email, designation, phone, source)
+     VALUES ($1, $2, $3, $4, $5, 'import') ON CONFLICT DO NOTHING`,
+    [lead?.id || duplicateId, cell(input.contact_name, 500) || null, email,
+      cell(input.designation, 255) || null, cell(input.phone, 100) || null]
+  );
+  return { ...result, contact: rowCount > 0 };
+};
+
+const importRows = async (rows) => {
+  const results = { created: 0, duplicates: 0, contacts: 0, errors: [], warnings: [] };
+  for (const row of rows) {
+    const about = { row: row?.row, company: cell(row?.company_name, 500) };
+    try {
+      const { created, contact, warning } = await importRow(row);
+      results[created ? 'created' : 'duplicates']++;
+      if (contact) results.contacts++;
+      if (warning) results.warnings.push({ ...about, error: warning });
+    } catch (err) {
+      results.errors.push({ ...about, error: err.message });
+    }
+  }
+  return results;
+};
+
+module.exports = { normalizeWebsite, createLead, createLeads, importRows };

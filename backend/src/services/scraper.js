@@ -2,6 +2,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const { Parser } = require('htmlparser2');
 const config = require('../config/env');
+const { ROLE_PREFIXES } = require('./email-verifier');
 
 const MAX_PAGE_BYTES = 1024 * 1024;
 const CONTACT_PATHS = ['/contact', '/contact-us', '/about', '/about-us', '/team', '/impressum'];
@@ -298,12 +299,18 @@ class ScraperService {
     });
   }
 
-  // Only trust a nearby name when the address itself contains part of it.
+  // Only trust a nearby name when the address is built from it, such as jane, jane.smith or jsmith.
+  // A loose match takes street and company names for people.
   guessName(email, textBefore) {
-    const local = email.split('@')[0];
+    const plain = (text) => text.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+    const [local, domain] = email.split('@').map(plain);
+    if (ROLE_PREFIXES.has(email.split('@')[0])) return null; // a shared mailbox is nobody in particular
     const names = textBefore.match(/\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu) || [];
-    return names.reverse().find((name) =>
-      name.toLowerCase().split(' ').some((part) => part.length > 2 && local.includes(part))) || null;
+    return names.reverse().find((name) => {
+      const [first, last] = name.split(' ').map(plain);
+      if (first.length < 2 || last.length < 2 || domain.includes(first + last)) return false;
+      return [first, last, first + last, last + first, first[0] + last, first + last[0]].includes(local);
+    }) || null;
   }
 }
 
