@@ -257,6 +257,7 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
       painPoints: [research.pain_points, research.website_issues, research.mobile_issues, research.seo_issues].flat().filter(Boolean),
       opportunities: research.opportunities,
       serviceOffered: offered,
+      ourCompany: company?.name,
     });
   } else {
     const { rows } = await db.query(
@@ -271,6 +272,7 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
       originalSubject: rows[0].subject,
       previousEmailSummary: last.body.substring(0, 500),
       serviceOffered: offered,
+      ourCompany: company?.name,
       followUpNumber: FOLLOW_UPS.indexOf(emailType) + 1,
       daysSinceLast: Math.max(1, Math.round((Date.now() - last.sent_at) / DAY)),
     });

@@ -179,6 +179,7 @@ Their Website: ${data.website || 'N/A'}
 Their Problems: ${(data.painPoints || []).join(', ') || 'None identified'}
 Opportunities: ${(data.opportunities || []).join(', ') || 'General consultation'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
+Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 
 Requirements:
 - Subject line under 60 characters
@@ -212,6 +213,7 @@ Recipient: ${data.contactName || 'Business Owner'}
 Company: ${data.companyName}
 Previous Email Summary: ${data.previousEmailSummary || 'Initial outreach about our services'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
+Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 Days Since Last Email: ${data.daysSinceLast || 3}
 
 Requirements:
@@ -290,8 +292,13 @@ Respond ONLY with valid JSON.`;
   }
 
   async detectMeeting(replyText, receivedAt) {
+    // Small models cannot work out which date "Tuesday" is, so list them.
+    const received = new Date(receivedAt || Date.now());
+    const day = (offset) => new Date(received.getTime() + offset * 86400000)
+      .toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' });
     const prompt = `Analyze this email for meeting/call scheduling details.
-The email was received on ${new Date(receivedAt || Date.now()).toISOString()}.
+The email was received on ${day(0)}. The days after that are:
+${[1, 2, 3, 4, 5, 6, 7].map(day).join('\n')}
 
 Email:
 ${(replyText || '').substring(0, 2000)}
@@ -328,7 +335,7 @@ Respond ONLY with valid JSON. Only set "confirmed" if there is clear confirmatio
       status: toText(data.status).toLowerCase(),
       meeting_type: toText(data.meeting_type).substring(0, 100) || 'unknown',
       proposed_dates: toList(data.proposed_dates),
-      time_zone: toText(data.time_zone).substring(0, 100) || null,
+      time_zone: toText(data.time_zone).replace(/^(null|none|unknown)$/i, '').substring(0, 100) || null,
       meeting_link: /^https?:\/\//i.test(link) ? link : null,
       notes: toText(data.notes),
     };
