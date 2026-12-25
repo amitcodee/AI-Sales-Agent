@@ -370,8 +370,6 @@ const getAutomatic = async () => {
   if (!config.smtp.host || (config.smtp.user && !config.smtp.password)) missing.push('Outgoing mail (Settings > Connections)');
   if (!config.imap.host || !config.imap.password) missing.push('Incoming mail (Settings > Connections)');
   if (asList(discover?.areas).length === 0) missing.push('Locations to search (Settings > Leads)');
-  const company = await settings.get('company_info', {});
-  if (!company?.name?.trim()) missing.push('Your company name (Settings > Company)');
   const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM email_messages WHERE status = 'pending_approval'");
   return { enabled: await settings.isAutoSendEnabled(), waiting: rows[0].n, missing, daily_limit: (await settings.getSendLimits()).daily };
 };

@@ -8,6 +8,7 @@
 - The daily limit counts days in the sending time zone, not the server's
 - First emails are shorter (50 to 90 words), speak to the reader as "you", have a plain subject, and end with one yes-or-no question: may we send two or three ideas for the website
 - Each follow-up takes a different angle: a new reason, then another service, then a short last note
+- A company name is no longer required. Without one, emails are written as one freelancer ("I"), and the dashboard stops asking for it
 - A draft that talks about the reader as "they", says no problems were found, or has an advert-style subject is written again
 
 ## 2026-12-25 - Test and fix pass

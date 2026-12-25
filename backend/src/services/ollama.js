@@ -66,6 +66,9 @@ const WEAK_BODY = /\btheir (website|site|homepage|business|company|market)\b|\bt
 const WEAK_SUBJECT = /\b(enhance|elevate|boost|discover|unlock|transform|opportunit|revolutioni[sz]e|skyrocket|let.s|we noticed|we.d like)\b/i;
 const isWeak = (email) => WEAK_BODY.test(email.body) || WEAK_SUBJECT.test(email.subject);
 
+// No company name in Settings: the sender is one person.
+const FREELANCER = 'None. I am a freelancer who works alone. Write as "I" and "my", never "we", "our team" or "our company", and do not name or invent a company';
+
 // Each follow-up says something the earlier emails did not.
 const FOLLOW_UP_ANGLES = [
   'Give one new, practical reason why the service matters for a business like theirs. Then ask whether you may send two or three ideas for their website by email.',
@@ -231,9 +234,9 @@ Their Website: ${data.website || 'N/A'}
 About them: ${data.about || 'Unknown'}
 Measured problems on their website: ${(data.problems || []).join(', ') || 'None'}
 
-US, the sender. Write as "I" or "we".
+US, the sender.${data.ourCompany ? ' Write as "I" or "we".' : ''}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
-Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
+Our Company: ${data.ourCompany || FREELANCER}
 
 How to write it:
 - Subject line under 45 characters, plain and specific, the way a customer would write one. Use their company name or what they sell
@@ -269,7 +272,7 @@ Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Previous Email Summary: ${data.previousEmailSummary || 'Initial outreach about our services'}
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
-Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
+Our Company: ${data.ourCompany || FREELANCER}
 Days Since Last Email: ${data.daysSinceLast || 3}
 
 Requirements:

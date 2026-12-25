@@ -347,7 +347,7 @@ export default function Settings() {
             initial={{ name: s.company_info?.name || '', website: s.company_info?.website || '', services: toLines(s.company_info?.services), signature: s.email_signature || '' }}
             onSave={f => save({ company_info: { name: f.name, website: f.website, services: fromLines(f.services) }, email_signature: f.signature })}>
             {(f, set) => <>
-              <Field title="Company name"><input className="input-field" value={f.name} onChange={set('name')} /></Field>
+              <Field title="Company name" hint="Leave empty if you work alone as a freelancer. Emails are then written as &quot;I&quot;, with no company mentioned."><input className="input-field" value={f.name} onChange={set('name')} /></Field>
               <Field title="Website"><input className="input-field" value={f.website} onChange={set('website')} /></Field>
               <Field title="Services you offer" hint="One per line. The AI uses these when writing emails."><textarea className="input-field" rows={4} value={f.services} onChange={set('services')} /></Field>
               <Field title="Email signature" hint="Added to every email, followed by a line on how to opt out."><textarea className="input-field" rows={4} value={f.signature} onChange={set('signature')} /></Field>

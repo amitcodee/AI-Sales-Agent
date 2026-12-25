@@ -208,11 +208,13 @@ test('a draft with a placeholder cannot be approved by hand until it is edited',
   assert.equal((await t.call('POST', `/pipeline/messages/${message.id}/approve`)).status, 200);
 });
 
-test('automatic mode asks for the company name, and bounces are not counted as replies', async () => {
+test('a freelancer needs no company name, and bounces are not counted as replies', async () => {
   await setSetting('company_info', { name: '', services: ['Websites'] });
-  assert.ok((await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
-  await setSetting('company_info', { name: 'Acme Web', services: ['Websites'] });
   assert.ok(!(await t.call('GET', '/pipeline/automatic')).body.missing.some((m) => /company name/i.test(m)));
+  await waitingDraft();
+  assert.match(t.ai.prompts.at(-1), /Our Company: None\. I am a freelancer/);
+  assert.doesNotMatch(t.ai.prompts.at(-1), /Write as "I" or "we"/);
+  await setSetting('company_info', { name: 'Acme Web', services: ['Websites'] });
 
   const before = Number((await t.call('GET', '/analytics/overview')).body.stats.total_replies);
   await t.db.query("INSERT INTO replies (from_email, classification, received_at) VALUES ('mailer-daemon@x.test', 'bounce', NOW()), ('away@x.test', 'out_of_office', NOW()), ('pat@x.test', 'interested', NOW())");

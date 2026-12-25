@@ -79,7 +79,7 @@ export default function Approval() {
           ) : c.subject && (<>
             {leftover(c) && (
               <p className="mb-3 text-sm rounded-lg p-3 bg-yellow-50 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
-                This draft still contains <strong>{leftover(c)}</strong>. Edit it before approving, or set your company name in Settings &gt; Company so new drafts do not need it.
+                This draft still contains <strong>{leftover(c)}</strong>. Edit it before approving.
               </p>
             )}
             <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 text-sm">
