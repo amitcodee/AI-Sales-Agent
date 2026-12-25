@@ -124,6 +124,7 @@ export default function Leads() {
           <option value="meeting_scheduled">Meeting Scheduled</option>
           <option value="converted">Converted</option>
           <option value="disqualified">Disqualified</option>
+          <option value="unsubscribed">Unsubscribed</option>
         </select>
       </div>
 

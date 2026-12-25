@@ -16,8 +16,8 @@ command -v node >/dev/null 2>&1 || { echo "ERROR: Node.js is required. Install f
 command -v npm >/dev/null 2>&1 || { echo "ERROR: npm is required."; exit 1; }
 
 NODE_VERSION=$(node -v | sed 's/v//' | cut -d. -f1)
-if [ "$NODE_VERSION" -lt 18 ]; then
-  echo "ERROR: Node.js 18+ required (found v$(node -v))"
+if [ "$NODE_VERSION" -lt 22 ]; then
+  echo "ERROR: Node.js 22.12+ required (found $(node -v))"
   exit 1
 fi
 

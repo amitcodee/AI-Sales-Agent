@@ -10,7 +10,8 @@ const invalid = (message) => Object.assign(new Error(message), { status: 400 });
 
 // Returns a full URL, null for empty input, or throws.
 const normalizeWebsite = (value) => {
-  const text = typeof value === 'string' ? value.trim() : '';
+  if (value !== null && value !== undefined && typeof value !== 'string') throw invalid('Invalid website URL');
+  const text = (value || '').trim();
   if (!text) return null;
   const url = /^[a-z][a-z\d+.-]*:/i.test(text) && !/^[^/]+:\d+(\/|$)/.test(text) ? text : `https://${text}`;
   if (!validator.isURL(url, { protocols: ['http', 'https'], require_protocol: true })) {

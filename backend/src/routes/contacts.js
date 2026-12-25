@@ -9,8 +9,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, status, lead_id, search, verified_only } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -88,12 +88,12 @@ router.post('/', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'lead_id and email are required' });
     }
 
-    if (!validator.isEmail(String(email))) {
+    if (typeof email !== 'string' || !validator.isEmail(email.trim())) {
       return res.status(400).json({ error: 'Invalid email format' });
     }
 
     // Check suppression list
-    const suppressed = await db.query('SELECT id FROM email_suppressions WHERE email = $1', [email.toLowerCase()]);
+    const suppressed = await db.query('SELECT id FROM email_suppressions WHERE email = $1', [email.toLowerCase().trim()]);
     if (suppressed.rows.length > 0) {
       return res.status(409).json({ error: 'Email is on suppression list' });
     }
@@ -120,7 +120,7 @@ router.put('/:id', authenticate, async (req, res, next) => {
 
     const fields = ['first_name', 'last_name', 'full_name', 'email', 'role', 'designation', 'phone', 'linkedin_url', 'source', 'source_url', 'status', 'is_primary'];
     if (req.body.email !== undefined) {
-      if (!validator.isEmail(String(req.body.email))) return res.status(400).json({ error: 'Invalid email format' });
+      if (typeof req.body.email !== 'string' || !validator.isEmail(req.body.email.trim())) return res.status(400).json({ error: 'Invalid email format' });
       req.body.email = req.body.email.toLowerCase().trim();
     }
 
@@ -147,6 +147,14 @@ router.put('/:id', authenticate, async (req, res, next) => {
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Contact not found' });
+    }
+
+    // A corrected address also applies to emails that have not gone out yet.
+    if (req.body.email !== undefined) {
+      await db.query(
+        `UPDATE email_messages SET to_email = $1 WHERE contact_id = $2 AND sent_at IS NULL
+           AND status IN ('draft', 'pending_approval', 'approved', 'queued', 'failed')`, [req.body.email, req.params.id]
+      );
     }
 
     res.json({ contact: result.rows[0] });

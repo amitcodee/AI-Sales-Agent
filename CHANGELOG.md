@@ -1,5 +1,25 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-25 - Test and fix pass
+
+### Fixed
+- The Approve button on the Campaigns page skipped the placeholder check, so a draft with "[Your Company]" could still be approved there
+- An email edited after approval is checked again before it is sent. If it now has a placeholder, or no subject or text, it goes back to the Approval Queue instead of out
+- An email can no longer be saved without a subject or text
+- When one mail domain (such as gmail.com) reached its hourly limit, its waiting emails could hold up everything behind them. The send queue now skips that domain and carries on
+- An email caught mid-delivery by a restart stayed "sending" forever. After 30 minutes it is marked failed with a note to check whether it arrived, you get an alert, and it can be queued again from Campaigns
+- Wrongly typed input caused server errors in a few places (lead sort order, contact email, stored replies, admin alerts from n8n). It is now refused with a clear message
+- Saving a lead with an invalid website value silently removed its website, and a lead could be renamed to nothing
+- A meeting could be created with a link that is not a web address
+- Lists asked for with a page size of 0 reported a broken page count
+- Cancelling a campaign while its email was going out had no lasting effect: the campaign went back to "sent" and its follow-ups were scheduled anyway
+- Two requests at the same moment could write two first emails to the same person when the AI was slow, and could store the same reply twice. Existing duplicate replies are removed by the upgrade
+- Correcting a contact's email address did not change emails that were already drafted or approved for the old address
+- An email added by hand with an invalid recipient was accepted and failed only when sent
+- Meetings showed the time in your time zone but labelled it with the client's
+- Leads could not be filtered by "Unsubscribed"
+- `scripts/setup.sh` accepted Node 18, which cannot run the backend
+
 ## 2026-12-24 - First live deployment
 
 ### Added

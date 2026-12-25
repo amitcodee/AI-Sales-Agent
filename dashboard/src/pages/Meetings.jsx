@@ -65,12 +65,12 @@ export default function Meetings() {
                       <div className="mt-2 flex items-center gap-2 text-sm">
                         <CalendarDays size={14} />
                         <span className="font-medium">{new Date(m.confirmed_date).toLocaleString()}</span>
-                        {m.time_zone && <span className="text-gray-400">({m.time_zone})</span>}
+                        <span className="text-gray-400">your time{m.time_zone && `, client is in ${m.time_zone}`}</span>
                       </div>
                     )}
 
                     {!m.confirmed_date && m.proposed_dates?.length > 0 && (
-                      <p className="mt-2 text-sm">Proposed: {m.proposed_dates.map(d => (Number.isNaN(Date.parse(d)) ? d : new Date(d).toLocaleString())).join(', ')}</p>
+                      <p className="mt-2 text-sm">Proposed: {m.proposed_dates.map(d => (Number.isNaN(Date.parse(d)) ? d : new Date(d).toLocaleString())).join(', ')} <span className="text-gray-400">your time{m.time_zone && `, client is in ${m.time_zone}`}</span></p>
                     )}
 
                     {safeUrl(m.meeting_link) && (

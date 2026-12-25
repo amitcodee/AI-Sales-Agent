@@ -211,6 +211,13 @@ const verifyLeadContacts = async (leadId) => {
 const UNUSABLE = ['unsubscribed', 'suppressed', 'invalid', 'bounced'];
 const PLACEHOLDER = /\[[^\]\n]{2,60}\]|\{\{.*?\}\}/;
 
+// Why an email is not fit to go out, or null. Checked at approval and again at sending, because drafts can be edited in between.
+const unfinished = ({ subject, body }) => {
+  if (!String(subject || '').trim() || !String(body || '').trim()) return 'it has no subject or no text';
+  const leftover = `${subject} ${body}`.match(PLACEHOLDER);
+  return leftover ? `it still contains the placeholder ${leftover[0]}` : null;
+};
+
 const composeBody = async (body) => {
   const company = await settings.get('company_info', {});
   const signature = await settings.get('email_signature', '');
@@ -297,6 +304,19 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
   const body = await composeBody(email.body);
 
   return db.transaction(async (client) => {
+    // The model takes its time, and a second request for the same person may have finished meanwhile.
+    await client.query('SELECT pg_advisory_xact_lock(727002, hashtext($1))', [contact.id]);
+    const taken = campaign
+      ? await client.query(
+        "SELECT 1 FROM email_messages WHERE campaign_id = $1 AND email_type = $2 AND status NOT IN ('cancelled', 'failed')",
+        [campaign.id, emailType]
+      )
+      : await client.query(
+        "SELECT 1 FROM email_campaigns WHERE contact_id = $1 AND status NOT IN ('cancelled', 'failed')", [contact.id]
+      );
+    if (taken.rows.length > 0) {
+      throw fail(409, campaign ? `This campaign already has an email of type ${emailType}` : 'This contact already has a campaign');
+    }
     if (!campaign) {
       campaign = (await client.query(
         `INSERT INTO email_campaigns (contact_id, lead_id, campaign_name, service_template, status)
@@ -318,8 +338,8 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
 const approveMessage = async (messageId, userId = null) => {
   // A draft with "[Your Company]" left in it must never reach a prospect, even by hand.
   const draft = await db.query('SELECT subject, body FROM email_messages WHERE id = $1', [messageId]);
-  const leftover = draft.rows[0] && `${draft.rows[0].subject} ${draft.rows[0].body}`.match(PLACEHOLDER);
-  if (leftover) throw fail(409, `Edit the email first: it still contains the placeholder ${leftover[0]}`);
+  const problem = draft.rows[0] && unfinished(draft.rows[0]);
+  if (problem) throw fail(409, `Edit the email first: ${problem}`);
   const { rows } = await db.query(
     `UPDATE email_messages SET status = 'approved', error_message = NULL
      WHERE id = $1 AND status IN ('draft', 'pending_approval', 'failed') AND sent_at IS NULL RETURNING *`, [messageId]
@@ -331,6 +351,16 @@ const approveMessage = async (messageId, userId = null) => {
   );
   await logActivity('email_approved', 'message', messageId, { to: rows[0].to_email }, userId);
   return rows[0];
+};
+
+// Approves every email of a campaign that waits, under the same rules as a single approval.
+const approveCampaign = async (campaignId, userId = null) => {
+  const { rows } = await db.query(
+    "SELECT id FROM email_messages WHERE campaign_id = $1 AND status IN ('draft', 'pending_approval') ORDER BY created_at", [campaignId]
+  );
+  if (rows.length === 0) throw fail(400, 'Campaign has no email to approve');
+  for (const { id } of rows) await approveMessage(id, userId);
+  return getRow('email_campaigns', campaignId, 'Campaign');
 };
 
 // Fully automatic: finds leads, writes, approves, sends and follows up without asking.
@@ -358,7 +388,7 @@ const setAutomatic = async (enabled, userId) => {
     if (asList(discover?.areas).length > 0) await save('lead_discovery_config', { ...discover, enabled: true });
     const { rows } = await db.query("SELECT id, subject, body FROM email_messages WHERE status = 'pending_approval'");
     for (const message of rows) {
-      if (PLACEHOLDER.test(`${message.subject} ${message.body}`)) continue; // half-finished, needs a human
+      if (unfinished(message)) continue; // half-finished, needs a human
       await approveMessage(message.id, userId);
       approved++;
     }
@@ -418,6 +448,10 @@ const recordBounce = async (messageId, reason) => {
 // Nothing was handed to a mail server, so trying again later is safe.
 const RETRY_LATER = ['DAILY_LIMIT', 'DOMAIN_LIMIT', 'NOT_CONFIGURED', 'ECONNECTION', 'EDNS', 'EAUTH', 'ECONNREFUSED'];
 
+const SEND_BATCH = 20;
+// Longer than any delivery can take.
+const STUCK_MINUTES = 30;
+
 const sendMessage = async (messageId, userId = null) => {
   // Claiming the row first is what prevents double sends when two callers race.
   const claim = await db.query(
@@ -434,6 +468,9 @@ const sendMessage = async (messageId, userId = null) => {
 
   let sent;
   try {
+    // Edited after it was approved.
+    const problem = unfinished(message);
+    if (problem) throw Object.assign(fail(409, `Not sent: ${problem}. Edit the email and approve it again`), { code: 'UNFINISHED' });
     const campaign = await getRow('email_campaigns', message.campaign_id, 'Campaign');
     const contact = await getRow('contacts', message.contact_id, 'Contact');
     if (['cancelled', 'replied', 'bounced', 'paused'].includes(campaign.status) || UNUSABLE.includes(contact.status)) {
@@ -446,7 +483,9 @@ const sendMessage = async (messageId, userId = null) => {
     )).rows.map((r) => r.message_id);
     sent = await smtp.sendEmail(message, { inReplyTo: previous.at(-1), references: previous });
   } catch (err) {
-    if (err.code === 'SUPPRESSED') {
+    if (err.code === 'UNFINISHED') {
+      await setStatus('pending_approval', err.message);
+    } else if (err.code === 'SUPPRESSED') {
       await setStatus('cancelled', err.message);
     } else if (RETRY_LATER.includes(err.code)) {
       await setStatus('approved', err.message);
@@ -479,9 +518,11 @@ const sendMessage = async (messageId, userId = null) => {
     const { rows } = await client.query(
       `UPDATE email_campaigns SET total_emails_sent = total_emails_sent + 1,
          total_emails_planned = GREATEST(total_emails_planned, $2),
-         status = CASE WHEN status = 'replied' THEN status ELSE 'sent' END
-       WHERE id = $1 RETURNING lead_id`, [message.campaign_id, 1 + followUps.length]
+         status = CASE WHEN status IN ('replied', 'cancelled', 'bounced') THEN status ELSE 'sent' END
+       WHERE id = $1 RETURNING lead_id, status`, [message.campaign_id, 1 + followUps.length]
     );
+    // Cancelled or answered while this email was on its way out: it stays that way.
+    if (rows[0].status !== 'sent') followUps.length = 0;
     await client.query(
       "UPDATE leads SET status = 'contacted' WHERE id = $1 AND status IN ('new', 'qualified', 'researched')", [rows[0].lead_id]
     );
@@ -502,18 +543,39 @@ const sendMessage = async (messageId, userId = null) => {
 
 const processSendQueue = () => runJob('send_queue', async () => {
   if (!await settings.isWithinWorkingHours()) return { processed: 0, skipped: 'outside working hours' };
+  // A restart or crash in the middle of a delivery. Whether it went out is unknown, so a person decides.
+  const stuck = await db.query(
+    `UPDATE email_messages SET status = 'failed',
+       error_message = 'Sending was interrupted. Check whether the email arrived before you send it again'
+     WHERE status = 'sending' AND updated_at < NOW() - $1 * INTERVAL '1 minute' RETURNING id`, [STUCK_MINUTES]
+  );
+  if (stuck.rowCount > 0) {
+    await notify('notifyError', 'smtp', `${stuck.rowCount} email(s) were interrupted while sending. See Campaigns.`,
+      { message_ids: stuck.rows.map((r) => r.id) });
+  }
+
   const { rows } = await db.query(
-    "SELECT id FROM email_messages WHERE status IN ('approved', 'queued') AND (scheduled_at IS NULL OR scheduled_at <= NOW()) ORDER BY created_at LIMIT 20"
+    `SELECT id, to_email FROM email_messages WHERE status IN ('approved', 'queued')
+       AND (scheduled_at IS NULL OR scheduled_at <= NOW()) ORDER BY created_at LIMIT 500`
   );
   const result = { processed: 0, errors: [] };
-  for (const { id } of rows) {
+  // A domain at its hourly limit must not hold up mail to the others.
+  const full = new Set();
+  let tried = 0;
+  for (const { id, to_email: to } of rows) {
+    const domain = to.toLowerCase().split('@')[1];
+    if (full.has(domain)) continue;
+    if (tried++ >= SEND_BATCH) break;
     try {
       await sendMessage(id);
       result.processed++;
     } catch (err) {
       result.errors.push({ message_id: id, error: err.message });
+      if (err.code === 'DOMAIN_LIMIT') {
+        full.add(domain);
+        tried--;
       // The mail server or daily limit blocks every other message too.
-      if (RETRY_LATER.includes(err.code) && err.code !== 'DOMAIN_LIMIT') break;
+      } else if (RETRY_LATER.includes(err.code)) break;
     }
   }
   return result;
@@ -568,8 +630,13 @@ const POSITIVE = ['positive', 'interested', 'meeting_request', 'pricing_request'
 // Opt-outs must work even when the AI is down or wrong. Only the start counts: a quoted footer may follow.
 const OPT_OUT = /\b(unsubscribe|opt[ -]?out|remove (me|us)\b|take (me|us) off|stop (emailing|contacting|sending))/i;
 
-const ingestReply = async (reply) => {
-  if (!reply.from_email) throw fail(400, 'from_email required');
+const ingestReply = async (input) => {
+  if (typeof input?.from_email !== 'string' || !input.from_email.trim()) throw fail(400, 'from_email required');
+  // n8n and the API send whatever they were given.
+  const reply = { ...input, from_email: input.from_email.trim() };
+  for (const field of ['from_name', 'subject', 'body_text', 'imap_message_id', 'in_reply_to', 'references_header']) {
+    if (reply[field] != null && typeof reply[field] !== 'string') reply[field] = String(reply[field]);
+  }
   if (reply.imap_message_id) {
     const { rows } = await db.query('SELECT id FROM replies WHERE imap_message_id = $1', [reply.imap_message_id]);
     if (rows.length > 0) throw fail(409, 'Reply already exists');
@@ -585,7 +652,10 @@ const ingestReply = async (reply) => {
       reply.from_name, reply.subject?.substring(0, 1000), reply.body_text, reply.imap_message_id || null,
       reply.in_reply_to?.substring(0, 500), reply.references_header, reply.received_at || new Date(), automatic,
       reply.is_bounce ? 'bounce' : reply.is_auto_reply ? 'out_of_office' : null, automatic ? 'neutral' : null]
-  );
+  ).catch((err) => {
+    // Two deliveries of the same mail at once
+    throw err.code === '23505' ? fail(409, 'Reply already exists') : err;
+  });
 
   if (match && reply.is_hard_bounce) {
     await recordBounce(match.message_id, 'Returned by the recipient mail server');
@@ -912,7 +982,7 @@ const reportWorkflowFailure = async (payload) => {
 
 module.exports = {
   scoreLead, qualifyLead, saveResearch, researchLead, discoverContacts, verifyContact, verifyLeadContacts,
-  getAutomatic, setAutomatic, draftEmail, approveMessage, rejectMessage, cancelFollowUps, sendMessage, processSendQueue, processFollowUps,
+  getAutomatic, setAutomatic, draftEmail, approveMessage, approveCampaign, rejectMessage, cancelFollowUps, sendMessage, processSendQueue, processFollowUps,
   ingestReply, applyClassification, classifyReply, detectMeeting, checkInbox, updateMeeting,
   advanceLead, runPipeline, discoverLeads, sendDailyReport, reportWorkflowFailure, logActivity,
 };

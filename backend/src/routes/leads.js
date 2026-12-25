@@ -14,8 +14,8 @@ router.get('/', authenticate, async (req, res, next) => {
       search, sort = 'created_at', order = 'DESC', min_score, source
     } = req.query;
 
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -36,7 +36,7 @@ router.get('/', authenticate, async (req, res, next) => {
     const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
     const allowedSorts = ['created_at', 'company_name', 'qualification_score', 'status', 'updated_at'];
     const sortCol = allowedSorts.includes(sort) ? sort : 'created_at';
-    const sortOrder = order.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+    const sortOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
     const countQuery = `SELECT COUNT(*) FROM leads l ${whereClause}`;
     const dataQuery = `
@@ -130,6 +130,12 @@ router.put('/:id', authenticate, async (req, res, next) => {
     ];
 
     if (req.body.website !== undefined) req.body.website = normalizeWebsite(req.body.website);
+    if (req.body.company_name !== undefined) {
+      if (typeof req.body.company_name !== 'string' || !req.body.company_name.trim()) {
+        return res.status(400).json({ error: 'company_name is required' });
+      }
+      req.body.company_name = req.body.company_name.trim();
+    }
 
     const updates = [];
     const values = [];

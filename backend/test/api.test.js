@@ -169,3 +169,45 @@ test('repeated failed logins are blocked, webhooks need the secret', async () =>
   assert.equal((await t.hook('leads', { company_name: 'H' }, 'wrong')).status, 401);
   assert.equal((await t.hook('leads', { company_name: 'H' })).body.created, 1);
 });
+
+test('wrongly typed input is refused, not a server error', async () => {
+  const lead = (await t.call('POST', '/leads', { company_name: 'Typed', website: 'typed.test' })).body.lead;
+  const refused = [
+    ['GET', '/leads?order=a&order=b', undefined, 200],
+    ['POST', '/leads', { company_name: 'T', website: ['a.test'] }, 400],
+    ['PUT', `/leads/${lead.id}`, { website: 5 }, 400],
+    ['PUT', `/leads/${lead.id}`, { company_name: ' ' }, 400],
+    ['POST', '/contacts', { lead_id: lead.id, email: ['a@typed.test'] }, 400],
+    ['POST', '/replies', { from_email: 5 }, 400],
+    ['POST', '/replies', { from_email: 'a@typed.test', subject: 5, in_reply_to: 7, body_text: {} }, 201],
+    ['POST', '/meetings', { meeting_link: 'javascript:alert(1)' }, 400],
+  ];
+  for (const [method, path, body, status] of refused) {
+    assert.equal((await t.call(method, path, body)).status, status, `${method} ${path} ${JSON.stringify(body)}`);
+  }
+  assert.equal((await t.one('SELECT website FROM leads WHERE id = $1', [lead.id])).website, 'https://typed.test', 'website not wiped');
+  assert.equal((await t.hook('reply', { from_email: 'a@typed.test', subject: {} })).status, 200);
+  assert.equal((await t.hook('notify-admin', { type: 5 })).status, 400);
+  const page = (await t.call('GET', '/leads?limit=0')).body.pagination;
+  assert.ok(page.limit === 1 && Number.isFinite(page.totalPages));
+});
+
+test('upgrade removes replies that were stored twice and keeps their meeting', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  await t.db.query('DROP INDEX idx_replies_imap_message_unique');
+  const ids = [];
+  for (const age of [2, 1, 0]) {
+    ids.push((await t.one(
+      `INSERT INTO replies (from_email, imap_message_id, received_at, created_at) VALUES ('d@dup.test', '<dup@dup.test>', NOW(), NOW() - $1 * INTERVAL '1 hour') RETURNING id`, [age]
+    )).id);
+  }
+  const meeting = await t.one('INSERT INTO meetings (reply_id) VALUES ($1) RETURNING id', [ids[2]]);
+  const migration = fs.readFileSync(path.join(t.db.findSqlDir(), 'migrations', '003_unique_replies.sql'), 'utf8');
+  await t.db.query(migration);
+  await t.db.query(migration);
+  const left = (await t.db.query("SELECT id FROM replies WHERE imap_message_id = '<dup@dup.test>'")).rows;
+  assert.deepEqual(left.map((r) => r.id), [ids[0]], 'the first copy stays');
+  assert.equal((await t.one('SELECT reply_id FROM meetings WHERE id = $1', [meeting.id])).reply_id, ids[0]);
+  assert.equal((await t.one('SELECT COUNT(*)::int n FROM schema_migrations')).n, 3);
+});

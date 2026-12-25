@@ -1,15 +1,15 @@
 # Test Report
 
-Last run: 2026-12-24, Windows 11, Node 22.
+Last run: 2026-12-25, Windows 11, Node 22.
 
-## Automated (`cd backend && npm test`): 48 of 48 pass
+## Automated (`cd backend && npm test`): 54 of 54 pass
 
 Real PostgreSQL, HTTP API and SMTP conversation. Simulated AI model, DNS and lead website.
 
 | File | Covers |
 |---|---|
-| `api.test.js` | Login and lockout, roles, lead validation and duplicates, every list endpoint, meetings, startup and admin repair |
-| `pipeline.test.js` | New lead to sent email, no double sends, follow-ups, replies, out-of-office, opt-outs, bounces, limits, auto-send, discovery, reports |
+| `api.test.js` | Login and lockout, roles, lead validation and duplicates, wrongly typed input, every list endpoint, meetings, startup, upgrade of stored data and admin repair |
+| `pipeline.test.js` | New lead to sent email, no double sends, placeholder checks on every approval path, interrupted sends, simultaneous requests, follow-ups, replies, out-of-office, opt-outs, bounces, limits, auto-send, discovery, reports |
 | `services.test.js` | robots.txt, blocking of internal addresses, scraping, hostile web pages, email verification, MIME parsing, scoring |
 | `n8n.test.js` | All 17 workflows are connected and call endpoints that exist |
 

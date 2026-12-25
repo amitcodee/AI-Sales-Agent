@@ -9,8 +9,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, type, status } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];

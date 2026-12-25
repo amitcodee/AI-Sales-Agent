@@ -57,8 +57,10 @@ post('/meeting-status', ['meeting_id'], async ({ meeting_id, ...changes }) => ({
   meeting: await pipeline.updateMeeting(meeting_id, changes),
 }));
 post('/notify-admin', ['type'], async ({ type, title, body, payload = {} }) => {
-  if (type === 'workflow_failure') await pipeline.reportWorkflowFailure(payload);
-  else await notifications.send(type, title || type.replace(/_/g, ' '), body || JSON.stringify(payload, null, 2), payload);
+  if (typeof type !== 'string') throw Object.assign(new Error('type must be text'), { status: 400 });
+  const text = (value, fallback) => (typeof value === 'string' && value ? value : fallback);
+  if (type === 'workflow_failure') await pipeline.reportWorkflowFailure(payload || {});
+  else await notifications.send(type, text(title, type.replace(/_/g, ' ')), text(body, JSON.stringify(payload, null, 2)), payload);
   return { success: true };
 });
 

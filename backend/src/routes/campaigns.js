@@ -10,8 +10,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, status, lead_id, contact_id } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -129,31 +129,7 @@ router.put('/:id/approve', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid campaign ID' });
     }
 
-    const drafted = await db.query(
-      "SELECT 1 FROM email_messages WHERE campaign_id = $1 AND status IN ('draft', 'pending_approval')", [req.params.id]
-    );
-    if (drafted.rows.length === 0) {
-      return res.status(400).json({ error: 'Campaign has no email to approve' });
-    }
-
-    const result = await db.query(
-      `UPDATE email_campaigns SET status = 'approved', approved_by = $1, approved_at = NOW()
-       WHERE id = $2 AND status IN ('draft', 'pending_approval') RETURNING *`,
-      [req.user.id, req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(400).json({ error: 'Campaign not found or not in approvable state' });
-    }
-
-    // Also approve pending messages
-    await db.query(
-      `UPDATE email_messages SET status = 'approved'
-       WHERE campaign_id = $1 AND status IN ('draft', 'pending_approval')`,
-      [req.params.id]
-    );
-
-    res.json({ campaign: result.rows[0] });
+    res.json({ campaign: await pipeline.approveCampaign(req.params.id, req.user.id) });
   } catch (err) {
     next(err);
   }

@@ -24,12 +24,13 @@ const setup = async (dbName) => {
   await admin.query(`CREATE DATABASE ${dbName}`);
   await admin.end();
 
-  // ai.replies: the next answers. ai.down simulates an outage.
-  const ai = { replies: [], prompts: [], down: false };
+  // ai.replies: the next answers. ai.down simulates an outage, ai.delay a slow model (ms).
+  const ai = { replies: [], prompts: [], down: false, delay: 0 };
   const ollama = await listen(async (req, res) => {
     if (ai.down) return res.writeHead(500).end('model crashed');
     if (req.url === '/api/version') return res.end('{"version":"test"}');
     ai.prompts.push(JSON.parse(await readBody(req)).prompt);
+    if (ai.delay) await new Promise((resolve) => setTimeout(resolve, ai.delay));
     const next = ai.replies.shift();
     if (next === undefined) return res.writeHead(500).end('unexpected AI call');
     res.end(JSON.stringify({ response: typeof next === 'string' ? next : JSON.stringify(next), model: 'fake' }));

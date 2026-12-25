@@ -507,3 +507,108 @@ test('overlong subjects are shortened', async () => {
   const cut = await subjectOf('word '.repeat(40).trim());
   assert.ok(cut.length <= 70 && cut.endsWith('word'));
 });
+
+// A waiting draft for a new contact at `domain`.
+const waitingDraft = async (domain, body = 'We build sites.') => {
+  n++;
+  const lead = (await t.call('POST', '/leads', { company_name: `Draft ${n}` })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `d${n}@${domain || `draft${n}.test`}` })).body.contact;
+  t.ai.replies.push({ subject: 'S', body });
+  return (await t.call('POST', `/pipeline/contacts/${contact.id}/draft`)).body.message;
+};
+
+test('no way around the placeholder check: campaign approval, later edits, empty emails', async () => {
+  const viaCampaign = await waitingDraft();
+  await t.call('PUT', `/messages/${viaCampaign.id}`, { body: 'Hi from [Your Company]' });
+  const refused = await t.call('PUT', `/campaigns/${viaCampaign.campaign_id}/approve`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /\[Your Company\]/);
+  assert.equal((await get('email_messages', viaCampaign.id)).status, 'pending_approval');
+  await t.call('PUT', `/messages/${viaCampaign.id}`, { body: 'Hi from us' });
+  assert.equal((await t.call('PUT', `/campaigns/${viaCampaign.campaign_id}/approve`)).body.campaign.status, 'approved');
+  assert.equal((await get('email_messages', viaCampaign.id)).status, 'approved');
+  assert.equal((await t.call('PUT', `/campaigns/${viaCampaign.campaign_id}/approve`)).status, 400, 'nothing left to approve');
+
+  // Edited after approval
+  const before = t.mail.sent.length;
+  await t.call('PUT', `/messages/${viaCampaign.id}`, { body: 'Hi [First Name]' });
+  const unsent = await t.call('POST', `/pipeline/messages/${viaCampaign.id}/send`);
+  assert.equal(unsent.status, 409);
+  assert.match(unsent.body.error, /\[First Name\]/);
+  assert.equal(t.mail.sent.length, before);
+  assert.equal((await get('email_messages', viaCampaign.id)).status, 'pending_approval', 'back in the approval queue');
+
+  for (const change of [{ subject: '' }, { body: '   ' }, { body: 5 }]) {
+    assert.equal((await t.call('PUT', `/messages/${viaCampaign.id}`, change)).status, 400, JSON.stringify(change));
+  }
+});
+
+test('a domain at its hourly limit does not hold up the others, and interrupted sends are handed to a person', async () => {
+  await t.db.query("UPDATE email_messages SET status = 'cancelled' WHERE status IN ('approved', 'queued')");
+  await setSetting('per_domain_hourly_limit', 1);
+  const busy = [];
+  for (let i = 0; i < 22; i++) busy.push(await waitingDraft('bigmail.test'));
+  const other = await waitingDraft('small.test');
+  for (const message of [...busy, other]) await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+
+  const run = (await t.hook('send-queue')).body;
+  assert.equal(run.processed, 2, JSON.stringify(run));
+  assert.equal(run.errors.length, 1, 'the full domain is tried once, not 21 times');
+  assert.equal((await get('email_messages', other.id)).status, 'sent');
+  assert.equal((await get('email_messages', busy[1].id)).status, 'approved');
+  await setSetting('per_domain_hourly_limit', 5);
+
+  // The backend stopped in the middle of a delivery.
+  await t.db.query('ALTER TABLE email_messages DISABLE TRIGGER USER');
+  await t.db.query("UPDATE email_messages SET status = 'sending', updated_at = NOW() - INTERVAL '1 hour' WHERE id = $1", [busy[1].id]);
+  await t.db.query("UPDATE email_messages SET status = 'sending', updated_at = NOW() - INTERVAL '1 minute' WHERE id = $1", [busy[2].id]);
+  await t.db.query('ALTER TABLE email_messages ENABLE TRIGGER USER');
+  await t.db.query("UPDATE email_messages SET status = 'cancelled' WHERE status = 'approved'");
+  await t.hook('send-queue');
+  const stuck = await get('email_messages', busy[1].id);
+  assert.equal(stuck.status, 'failed');
+  assert.match(stuck.error_message, /interrupted/);
+  assert.equal((await get('email_messages', busy[2].id)).status, 'sending', 'a delivery still under way is left alone');
+  assert.equal((await t.call('POST', `/pipeline/messages/${busy[1].id}/approve`)).status, 200, 'can be queued again by hand');
+  await t.db.query("UPDATE email_messages SET status = 'cancelled' WHERE status IN ('approved', 'sending')");
+});
+
+test('two requests at once: one draft per person, one row per reply, and a cancelled campaign stays cancelled', async () => {
+  n++;
+  const lead = (await t.call('POST', '/leads', { company_name: `Twice ${n}` })).body.lead;
+  const contact = (await t.call('POST', '/contacts', { lead_id: lead.id, email: `t${n}@twice${n}.test` })).body.contact;
+  t.ai.replies.push({ subject: 'S', body: 'One.' }, { subject: 'S', body: 'Two.' });
+  t.ai.delay = 300;
+  const drafts = await Promise.all([1, 2].map(() => t.call('POST', `/pipeline/contacts/${contact.id}/draft`)));
+  t.ai.delay = 0;
+  t.ai.replies.length = 0;
+  assert.deepEqual(drafts.map((d) => d.status).sort(), [200, 409]);
+  assert.equal((await t.one('SELECT COUNT(*)::int n FROM email_campaigns WHERE contact_id = $1', [contact.id])).n, 1);
+  assert.equal((await t.one('SELECT COUNT(*)::int n FROM email_messages WHERE contact_id = $1', [contact.id])).n, 1);
+
+  const same = { from_email: 'twice@elsewhere.test', imap_message_id: '<twice@elsewhere.test>', body_text: 'Hello' };
+  const stored = await Promise.all([1, 2, 3].map(() => t.hook('reply', same)));
+  assert.deepEqual(stored.map((r) => r.status).sort(), [200, 409, 409]);
+  assert.equal((await t.one("SELECT COUNT(*)::int n FROM replies WHERE imap_message_id = '<twice@elsewhere.test>'")).n, 1);
+
+  // Cancelled while its email is on the way out
+  const message = drafts.find((d) => d.status === 200).body.message;
+  await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+  const [, cancelled] = await Promise.all([
+    t.call('POST', `/pipeline/messages/${message.id}/send`), t.call('PUT', `/campaigns/${message.campaign_id}/cancel`),
+  ]);
+  assert.equal(cancelled.status, 200);
+  assert.equal((await get('email_campaigns', message.campaign_id)).status, 'cancelled');
+  assert.equal((await t.one("SELECT COUNT(*)::int n FROM follow_up_schedules WHERE campaign_id = $1 AND status = 'scheduled'", [message.campaign_id])).n, 0);
+});
+
+test('a corrected contact address applies to emails not yet sent', async () => {
+  const message = await waitingDraft();
+  await t.call('POST', `/pipeline/messages/${message.id}/approve`);
+  assert.equal((await t.call('PUT', `/contacts/${message.contact_id}`, { email: 'Right@Corrected.test' })).status, 200);
+  assert.equal((await t.call('POST', `/pipeline/messages/${message.id}/send`)).status, 200);
+  assert.equal(t.mail.sent.at(-1).to.text, 'right@corrected.test');
+  const byHand = { campaign_id: message.campaign_id, contact_id: message.contact_id, email_type: 'follow_up_1', subject: 'S', body: 'B' };
+  assert.equal((await t.call('POST', '/messages', { ...byHand, to_email: 'not-an-address' })).status, 400);
+  assert.equal((await t.call('POST', '/messages', { ...byHand, to_email: 'right@corrected.test' })).status, 201);
+});

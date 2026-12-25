@@ -10,8 +10,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, status } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -75,6 +75,10 @@ router.post('/', authenticate, async (req, res, next) => {
     const { reply_id, contact_id, lead_id, campaign_id, contact_name, contact_email,
             company_name, proposed_dates, confirmed_date, time_zone, meeting_type,
             meeting_link, location, notes, status, detection_evidence } = req.body;
+
+    if (meeting_link && !/^https?:\/\//i.test(String(meeting_link))) {
+      return res.status(400).json({ error: 'meeting_link must be an http(s) URL' });
+    }
 
     const result = await db.query(
       `INSERT INTO meetings (reply_id, contact_id, lead_id, campaign_id, contact_name, contact_email,
