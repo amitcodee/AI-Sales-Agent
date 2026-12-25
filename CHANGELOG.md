@@ -1,5 +1,15 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-25 - More replies
+
+### Changed
+- The day's emails go out in three rounds spread over the sending hours instead of all at once when they open. With 9:00 to 18:00 and 30 a day, that is 10 at 9:00, 10 at 12:00 and 10 at 15:00. The number of rounds is in Settings > Sending
+- Nothing is sent on 24 to 26 December, 31 December and 1 January. Waiting emails go out on the next sending day
+- The daily limit counts days in the sending time zone, not the server's
+- First emails are shorter (50 to 90 words), speak to the reader as "you", have a plain subject, and end with one yes-or-no question: may we send two or three ideas for the website
+- Each follow-up takes a different angle: a new reason, then another service, then a short last note
+- A draft that talks about the reader as "they", says no problems were found, or has an advert-style subject is written again
+
 ## 2026-12-25 - Test and fix pass
 
 ### Fixed

@@ -60,6 +60,19 @@ const shortSubject = (subject, max = 70) => {
     .replace(/(?:[\s,;:&–—-]+(?:in|on|at|for|of|to|with|by|from|and|or|the|a|an|our|your|&))*[\s,;:&–—-]*$/i, '');
 };
 
+// What gets a cold email deleted: talking about the reader as "they", admitting there is nothing to say,
+// and subjects that read like an advert.
+const WEAK_BODY = /\btheir (website|site|homepage|business|company|market)\b|\bthey (could|offer|emphasi[sz]e|speciali[sz]e|provide)\b|did(n.t| not) find any|hope (this|you)/i;
+const WEAK_SUBJECT = /\b(enhance|elevate|boost|discover|unlock|transform|opportunit|revolutioni[sz]e|skyrocket|let.s|we noticed|we.d like)\b/i;
+const isWeak = (email) => WEAK_BODY.test(email.body) || WEAK_SUBJECT.test(email.subject);
+
+// Each follow-up says something the earlier emails did not.
+const FOLLOW_UP_ANGLES = [
+  'Give one new, practical reason why the service matters for a business like theirs. Then ask whether you may send two or three ideas for their website by email.',
+  'Take a different angle from the previous email: pick one other thing from "Our Service" and say in one sentence what it would do for them. Say that a one-word reply is enough.',
+  'This is the last email. Say so in a friendly way, with no pressure and no guilt, and that they are welcome to reply whenever the timing is better. Under 50 words.',
+];
+
 const parseEmail = (text) => {
   const data = parseJson(text);
   const subject = toText(data?.subject).replace(/[\r\n]+/g, ' ').substring(0, 200);
@@ -160,7 +173,7 @@ class OllamaService {
       return { result, email };
     };
     let done = await attempt();
-    if (!done.email || /\[[^\]\n]{2,60}\]/.test(`${done.email.subject} ${done.email.body}`)) {
+    if (!done.email || isWeak(done.email) || /\[[^\]\n]{2,60}\]/.test(`${done.email.subject} ${done.email.body}`)) {
       const second = await attempt().catch((err) => {
         if (done.email) return done; // better a draft for a human than none
         throw err;
@@ -208,27 +221,31 @@ Respond ONLY with valid JSON, no other text.`;
   }
 
   async generateColdEmail(data) {
-    const prompt = `Write a cold email for B2B outreach.
+    const prompt = `Write a short first email from us to the owner of a local business. They have never heard of us.
 
+THE READER. Write to them as "you" and "your". Never call them "they" or "their".
 Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
 Their Industry: ${data.industry || 'Unknown'}
 Their Website: ${data.website || 'N/A'}
 About them: ${data.about || 'Unknown'}
 Measured problems on their website: ${(data.problems || []).join(', ') || 'None'}
+
+US, the sender. Write as "I" or "we".
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
 Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 
-Requirements:
-- Subject line under 60 characters
-- Body under 150 words
-- Professional but conversational tone
-- Mention something specific they do, taken from "About them"
-- Clear, low-pressure call-to-action
+How to write it:
+- Subject line under 45 characters, plain and specific, the way a customer would write one. Use their company name or what they sell
+- The subject must not sound like an advert: no "enhance", "elevate", "boost", "discover", "unlock", "transform", "opportunity"
+- First sentence: one specific thing they do, taken from "About them", said to them directly
+- ${data.problems?.length ? 'Then the measured problems above, in plain words, and what they mean for people looking for a business like theirs. They are the only faults you may mention' : 'We found no fault with their website. Do not say or hint that anything on it is missing, slow, outdated or not mobile-friendly, and do not say that you looked for problems. Give one concrete idea for how their website could bring in more enquiries'}
+- Then one sentence on what we do
+- Last sentence: one short question that a yes or no answers, asking whether you may send two or three ideas for their website by email
+- Body between 50 and 90 words, short sentences, everyday words, no bullet points
 - No generic AI language like "I hope this finds you well"
-- ${data.problems?.length ? 'The measured problems above are the only faults you may mention. Explain them in plain words' : 'We found no fault with their website. Do not say or hint that anything on it is missing, slow, outdated or not mobile-friendly. Offer our service instead'}
 - No made-up facts, numbers, clients or results
-- Do not use exclamation marks excessively
+- No exclamation marks
 - No placeholders in square brackets
 - Do not write a sign-off or signature, one is added automatically
 
@@ -240,7 +257,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write concise, genuine emails. Never fabricate business details. Output valid JSON only.');
+    return this.generateEmail(prompt, 'You write short, plain emails from one small business to another. You speak to the reader directly and never invent business details. Output valid JSON only.');
   }
 
   async generateFollowUp(data) {
@@ -256,14 +273,16 @@ Our Company: ${data.ourCompany || 'Not given, so do not mention a company name'}
 Days Since Last Email: ${data.daysSinceLast || 3}
 
 Requirements:
-- Reference the previous email naturally
-- Add something new instead of repeating, but no made-up facts, numbers, clients or results
+- Write to the reader as "you" and "your", never "they" or "their"
+- Reference the previous email in a few words, without repeating it
+- ${FOLLOW_UP_ANGLES[Math.min(followUpNumber, FOLLOW_UP_ANGLES.length) - 1]}
+- No made-up facts, numbers, clients or results
 - Do not claim any problem with their website that the previous email does not mention
 - Shorter than the original email
 - Keep the same thread (use "Re: " prefix on subject)
 - Maintain professional but warm tone
 - End with a simple question or CTA
-- Under 100 words for body
+- Under 70 words for body, short sentences, everyday words
 - No placeholders in square brackets
 - Do not write a sign-off or signature, one is added automatically
 

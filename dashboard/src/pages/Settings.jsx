@@ -359,12 +359,12 @@ export default function Settings() {
           <Section busy={busy}
             initial={{
               daily: s.daily_email_limit ?? 50, domain: s.per_domain_hourly_limit ?? 5, auto: s.auto_send_enabled === true || s.auto_send_enabled === 'true',
-              start: s.working_hours?.start || '09:00', end: s.working_hours?.end || '18:00', timezone: s.working_hours?.timezone || 'UTC', days: s.working_hours?.days || [1, 2, 3, 4, 5],
+              start: s.working_hours?.start || '09:00', end: s.working_hours?.end || '18:00', timezone: s.working_hours?.timezone || 'UTC', days: s.working_hours?.days || [1, 2, 3, 4, 5], rounds: s.working_hours?.rounds ?? 3,
               f1: s.follow_up_intervals?.follow_up_1 ?? 3, f2: s.follow_up_intervals?.follow_up_2 ?? 7, f3: s.follow_up_intervals?.follow_up_3 ?? 14,
             }}
             onSave={f => save({
               daily_email_limit: Number(f.daily), per_domain_hourly_limit: Number(f.domain), auto_send_enabled: f.auto,
-              working_hours: { start: f.start, end: f.end, timezone: f.timezone, days: f.days },
+              working_hours: { ...s.working_hours, start: f.start, end: f.end, timezone: f.timezone, days: f.days, rounds: Number(f.rounds) },
               follow_up_intervals: { follow_up_1: Number(f.f1), follow_up_2: Number(f.f2), follow_up_3: Number(f.f3) },
             })}>
             {(f, set, setForm) => <>
@@ -373,6 +373,7 @@ export default function Settings() {
                 <Field title="Emails per domain per hour"><input className="input-field" type="number" min="0" required value={f.domain} onChange={set('domain')} /></Field>
                 <Field title="Send from"><input className="input-field" type="time" required value={f.start} onChange={set('start')} /></Field>
                 <Field title="Send until"><input className="input-field" type="time" required value={f.end} onChange={set('end')} /></Field>
+                <Field title="Sending rounds per day" hint="The day's emails are spread over this many rounds between the two times. Nothing is sent on 24 to 26 December, 31 December and 1 January."><input className="input-field" type="number" min="1" max="12" required value={f.rounds} onChange={set('rounds')} /></Field>
               </div>
               <Field title="Time zone">
                 <select className="input-field" value={f.timezone} onChange={set('timezone')}>

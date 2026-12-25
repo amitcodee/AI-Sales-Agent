@@ -52,10 +52,12 @@ class SmtpService {
   async checkLimits(domain) {
     const limits = await settings.getSendLimits();
     const { rows } = await db.query(
-      `SELECT COUNT(*) FILTER (WHERE sent_at >= CURRENT_DATE)::int AS today,
+      `WITH day AS (SELECT date_trunc('day', NOW() AT TIME ZONE $2) AT TIME ZONE $2 AS start)
+       SELECT COUNT(*) FILTER (WHERE sent_at >= day.start)::int AS today,
               COUNT(*) FILTER (WHERE to_domain = $1 AND sent_at >= NOW() - INTERVAL '1 hour')::int AS domain_hour
-       FROM email_send_log WHERE sent_at >= LEAST(CURRENT_DATE::timestamptz, NOW() - INTERVAL '1 hour')`,
-      [domain],
+       FROM day LEFT JOIN email_send_log ON sent_at >= LEAST(day.start, NOW() - INTERVAL '1 hour')
+       GROUP BY day.start`,
+      [domain, await settings.getTimezone()],
     );
     if (rows[0].today >= limits.daily) {
       throw blocked(`Daily email limit (${limits.daily}) reached`, 'DAILY_LIMIT');
@@ -63,6 +65,15 @@ class SmtpService {
     if (rows[0].domain_hour >= limits.perDomainHourly) {
       throw blocked(`Hourly limit for ${domain} (${limits.perDomainHourly}) reached`, 'DOMAIN_LIMIT');
     }
+  }
+
+  // Emails sent since midnight in the sending time zone.
+  async sentToday() {
+    const { rows } = await db.query(
+      `SELECT COUNT(*)::int AS n FROM email_send_log
+       WHERE sent_at >= date_trunc('day', NOW() AT TIME ZONE $1) AT TIME ZONE $1`, [await settings.getTimezone()]
+    );
+    return rows[0].n;
   }
 
   async checkSuppression(email) {

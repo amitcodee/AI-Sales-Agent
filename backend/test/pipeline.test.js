@@ -31,7 +31,7 @@ const followUps = async (c) => (await t.db.query(
 test.before(async () => {
   t = await setup('test_pipeline');
   await t.login();
-  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] });
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6], rounds: 1, holidays: [] });
 });
 test.after(() => t.teardown());
 
@@ -169,7 +169,7 @@ test('limits saved in Settings apply, and blocked messages stay approved', async
   await setSetting('daily_email_limit', 500);
   await setSetting('working_hours', { start: '00:00', end: '00:00', timezone: 'UTC' });
   assert.equal((await t.hook('send-queue')).body.skipped, 'outside working hours');
-  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] });
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6], rounds: 1, holidays: [] });
 });
 
 test('cancelling a campaign withdraws its approved email', async () => {
@@ -611,4 +611,50 @@ test('a corrected contact address applies to emails not yet sent', async () => {
   const byHand = { campaign_id: message.campaign_id, contact_id: message.contact_id, email_type: 'follow_up_1', subject: 'S', body: 'B' };
   assert.equal((await t.call('POST', '/messages', { ...byHand, to_email: 'not-an-address' })).status, 400);
   assert.equal((await t.call('POST', '/messages', { ...byHand, to_email: 'right@corrected.test' })).status, 201);
+});
+
+test('the day\'s emails go out in rounds, and not on holidays', async () => {
+  const settings = require('../src/services/settings');
+  await setSetting('working_hours', { start: '09:00', end: '18:00', timezone: 'America/Chicago', days: [1, 2, 3, 4, 5] });
+  const at = async (iso) => { const w = await settings.getSendWindow(new Date(iso)); return w.open ? `${w.round}/${w.rounds}` : w.reason; };
+  assert.equal(await at('2026-12-28T15:30:00Z'), '1/3'); // Monday 09:30 in Chicago
+  assert.equal(await at('2026-12-28T18:30:00Z'), '2/3');
+  assert.equal(await at('2026-12-28T23:59:00Z'), '3/3');
+  assert.equal(await at('2026-12-29T00:00:00Z'), 'outside working hours');
+  assert.equal(await at('2026-12-25T16:00:00Z'), 'holiday'); // a Friday
+  assert.equal(await at('2026-12-26T16:00:00Z'), 'outside working hours'); // Saturday
+
+  const everyDay = { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] };
+  const today = new Date().toISOString().substring(5, 10);
+  await setSetting('working_hours', { ...everyDay, holidays: [today] });
+  assert.equal((await t.hook('send-queue')).body.skipped, 'holiday');
+
+  await t.db.query("UPDATE email_messages SET status = 'cancelled' WHERE status IN ('approved', 'queued')");
+  await t.db.query('DELETE FROM email_send_log');
+  for (let i = 0; i < 6; i++) await t.call('POST', `/pipeline/messages/${(await waitingDraft()).id}/approve`);
+  await setSetting('daily_email_limit', 6);
+  await setSetting('working_hours', { ...everyDay, rounds: 12, holidays: [] });
+  const round = Math.floor(new Date().getUTCHours() / 2) + 1;
+  const due = Math.ceil((6 * round) / 12);
+  const first = (await t.hook('send-queue')).body;
+  assert.equal(first.processed, due);
+  assert.equal(first.round, `${round} of 12`);
+  const second = (await t.hook('send-queue')).body;
+  assert.equal(second.processed, 0);
+  if (due < 6) assert.match(second.skipped, /next one/);
+
+  await setSetting('daily_email_limit', 500);
+  await setSetting('working_hours', { ...everyDay, rounds: 1, holidays: [] });
+});
+
+test('a draft that talks about the reader as "they" is written again', async () => {
+  const ollama = require('../src/services/ollama');
+  t.ai.replies.push({ subject: 'Enhance Your Website Together', body: 'Hello,\n\nI noticed their website but did not find any problems.' });
+  t.ai.replies.push({ subject: 'Your bakery website', body: 'Hello,\n\nYou bake to order. May I send two ideas?' });
+  const email = await ollama.generateColdEmail({ companyName: 'X' });
+  assert.equal(email.subject, 'Your bakery website');
+  assert.match(t.ai.prompts.at(-1), /Never call them "they"/);
+  t.ai.replies.push({ subject: 'Re: S', body: 'Short note.' });
+  await ollama.generateFollowUp({ companyName: 'X', originalSubject: 'S', followUpNumber: 3 });
+  assert.match(t.ai.prompts.at(-1), /This is the last email/);
 });

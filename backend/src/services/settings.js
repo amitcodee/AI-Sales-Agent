@@ -31,19 +31,49 @@ const isAutoSendEnabled = async () => {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-const isWithinWorkingHours = async (now = new Date()) => {
+// Nobody reads a sales email on these days ("MM-DD"). working_hours.holidays replaces the list.
+const HOLIDAYS = ['12-24', '12-25', '12-26', '12-31', '01-01'];
+const ROUNDS = 3;
+
+const minutes = (time) => { const [h, m] = String(time).split(':').map(Number); return h * 60 + (m || 0); };
+
+// The day's emails go out in rounds spread over the sending hours, not in one burst when they open.
+const getSendWindow = async (now = new Date()) => {
   const hours = await get('working_hours', null);
-  if (!hours?.start || !hours?.end) return true;
+  if (!hours?.start || !hours?.end) return { open: true, round: 1, rounds: 1, timezone: 'UTC' };
+  const timezone = hours.timezone || 'UTC';
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
-      timeZone: hours.timezone || 'UTC', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      timeZone: timezone, weekday: 'short', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     }).formatToParts(now).map((p) => [p.type, p.value])
   );
   const time = `${parts.hour}:${parts.minute}`;
   const days = Array.isArray(hours.days) ? hours.days : [1, 2, 3, 4, 5];
   // 7 is accepted for Sunday as well as 0
   const day = WEEKDAYS.indexOf(parts.weekday);
-  return (days.includes(day) || (day === 0 && days.includes(7))) && time >= hours.start && time < hours.end;
+  if (!(days.includes(day) || (day === 0 && days.includes(7))) || time < hours.start || time >= hours.end) {
+    return { open: false, reason: 'outside working hours', timezone };
+  }
+  const holidays = Array.isArray(hours.holidays) ? hours.holidays : HOLIDAYS;
+  if (holidays.includes(`${parts.month}-${parts.day}`)) return { open: false, reason: 'holiday', timezone };
+
+  const rounds = Math.min(Math.max(parseInt(hours.rounds, 10) || ROUNDS, 1), 12);
+  const [start, end] = [minutes(hours.start), minutes(hours.end)];
+  const round = Math.min(rounds, Math.floor(((minutes(time) - start) / (end - start)) * rounds) + 1);
+  return { open: true, round, rounds, timezone };
 };
 
-module.exports = { get, getEdited, getSendLimits, isAutoSendEnabled, isWithinWorkingHours };
+const isWithinWorkingHours = async (now = new Date()) => (await getSendWindow(now)).open;
+
+// The daily limit counts days in the sending time zone, not the server's.
+const getTimezone = async () => {
+  const timezone = (await get('working_hours', null))?.timezone || 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+    return timezone;
+  } catch {
+    return 'UTC';
+  }
+};
+
+module.exports = { get, getEdited, getSendLimits, isAutoSendEnabled, isWithinWorkingHours, getSendWindow, getTimezone };

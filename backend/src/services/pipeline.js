@@ -542,7 +542,8 @@ const sendMessage = async (messageId, userId = null) => {
 };
 
 const processSendQueue = () => runJob('send_queue', async () => {
-  if (!await settings.isWithinWorkingHours()) return { processed: 0, skipped: 'outside working hours' };
+  const window = await settings.getSendWindow();
+  if (!window.open) return { processed: 0, skipped: window.reason };
   // A restart or crash in the middle of a delivery. Whether it went out is unknown, so a person decides.
   const stuck = await db.query(
     `UPDATE email_messages SET status = 'failed',
@@ -558,14 +559,18 @@ const processSendQueue = () => runJob('send_queue', async () => {
     `SELECT id, to_email FROM email_messages WHERE status IN ('approved', 'queued')
        AND (scheduled_at IS NULL OR scheduled_at <= NOW()) ORDER BY created_at LIMIT 500`
   );
-  const result = { processed: 0, errors: [] };
+  // By the end of round 2 of 3, at most two thirds of the day's emails are out.
+  const { daily } = await settings.getSendLimits();
+  const room = Math.ceil((daily * window.round) / window.rounds) - await smtp.sentToday();
+  const result = { processed: 0, errors: [], round: `${window.round} of ${window.rounds}` };
+  if (rows.length > 0 && room <= 0) return { ...result, skipped: daily > 0 && window.round < window.rounds ? 'this round is full, more go out in the next one' : 'daily limit reached' };
   // A domain at its hourly limit must not hold up mail to the others.
   const full = new Set();
   let tried = 0;
   for (const { id, to_email: to } of rows) {
     const domain = to.toLowerCase().split('@')[1];
     if (full.has(domain)) continue;
-    if (tried++ >= SEND_BATCH) break;
+    if (tried++ >= SEND_BATCH || result.processed >= room) break;
     try {
       await sendMessage(id);
       result.processed++;
