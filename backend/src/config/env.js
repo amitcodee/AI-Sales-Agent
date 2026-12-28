@@ -87,6 +87,8 @@ const config = {
     baseUrl: process.env.N8N_BASE_URL || 'https://n8n.sukeerat.com',
     webhookSecret: webhookSecret(),
   },
+  // The backend starts its own jobs on time. "off" leaves that to n8n.
+  scheduler: { enabled: (process.env.SCHEDULER || '').toLowerCase() !== 'off' },
   discovery: {
     overpassUrl: process.env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
   },

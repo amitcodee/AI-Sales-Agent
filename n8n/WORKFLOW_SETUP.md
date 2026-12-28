@@ -1,5 +1,9 @@
 # n8n Setup
 
+**n8n is optional.** The backend starts the scheduled jobs itself (lead search at 6:00 and the report at 9:00 in the sending time zone, the rest every few minutes), and catches up after a restart. Use this guide only if you want n8n to drive the schedule instead, or to call single steps from your own automations.
+
+To let n8n drive the schedule, set `SCHEDULER=off` in the backend's `.env` and restart it. If both run, nothing is sent twice, but the daily report can arrive twice: then deactivate 01, 08, 09, 10, 15 and 17 in n8n.
+
 The workflows only call the Sales Agent API. They need no database, SMTP, IMAP or Ollama credentials in n8n.
 
 If you imported an earlier version, delete those workflows first. They never worked and overlap with these.

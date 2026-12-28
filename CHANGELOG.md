@@ -1,5 +1,16 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-28 - Runs every day on its own
+
+### Fixed
+- Nothing ran unless n8n called in. With n8n stopped, a workflow not activated, or the backend not reachable from n8n, no leads were searched, nothing was sent and no reply was read, and nothing said so. The backend now starts its own jobs: lead search at 6:00 and the daily report at 9:00 in the sending time zone, replies every 5 minutes, sending every 10, new leads every 15, follow-ups hourly
+- After a restart or downtime, a missed lead search or report still runs the same day, and a failed one is tried again after an hour
+- A job that keeps failing sends one alert, not one every few minutes
+- Records of failed runs were never cleaned up and grew without limit
+
+### Changed
+- n8n is optional. `SCHEDULER=off` hands the schedule back to it
+
 ## 2026-12-25 - More replies
 
 ### Changed

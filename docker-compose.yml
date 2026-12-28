@@ -63,6 +63,7 @@ services:
       DAILY_EMAIL_LIMIT: ${DAILY_EMAIL_LIMIT:-50}
       PER_DOMAIN_HOURLY_LIMIT: ${PER_DOMAIN_HOURLY_LIMIT:-5}
       API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-1000}
+      SCHEDULER: ${SCHEDULER:-on}
     # Lets the default OLLAMA_BASE_URL reach an Ollama on the host under Linux too
     extra_hosts:
       - "host.docker.internal:host-gateway"

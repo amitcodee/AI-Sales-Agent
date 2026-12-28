@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const config = require('./config/env');
 const db = require('./config/database');
 const connections = require('./services/connections');
+const scheduler = require('./services/scheduler');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -102,7 +103,7 @@ const initDatabase = async () => {
 if (require.main === module) {
   app.listen(config.api.port, config.api.host, () => {
     console.log(`AI Sales Agent API running on port ${config.api.port} (${config.nodeEnv})`);
-    initDatabase();
+    initDatabase().then(() => scheduler.start());
   });
 }
 

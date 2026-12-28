@@ -6,7 +6,7 @@ import { dateTime, safeUrl } from '../utils/format';
 
 // job: name in the API. record: name the backend logs runs under.
 const jobs = [
-  { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: 'Daily', desc: 'Finds businesses by AI web search or OpenStreetMap, using the locations in Settings > Leads' },
+  { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: '6 AM', desc: 'Finds businesses by AI web search or OpenStreetMap, using the locations in Settings > Leads' },
   { file: '15', job: 'leads', record: 'lead_pipeline', name: 'Lead pipeline', every: '15 min', desc: 'Scores and researches new leads, finds contacts and drafts the first email' },
   { file: '08', job: 'send-queue', record: 'send_queue', name: 'Send queue', every: '10 min', desc: 'Sends approved emails during working hours' },
   { file: '09', job: 'followups', record: 'follow_ups', name: 'Follow-ups', every: 'Hourly', desc: 'Drafts follow-ups that are due' },
@@ -38,7 +38,7 @@ export default function Workflows() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold">Workflows</h2>
-          <p className="text-sm text-gray-500">n8n runs these on a schedule. You can also start them here.</p>
+          <p className="text-sm text-gray-500">{data?.scheduler === false ? 'n8n runs these on a schedule.' : 'These run on their own, on the schedule shown.'} You can also start them here.</p>
         </div>
         {n8n && <a href={n8n.href} target="_blank" rel="noopener noreferrer" className="btn-secondary inline-flex items-center gap-2">Open n8n <ExternalLink size={14} /></a>}
       </div>

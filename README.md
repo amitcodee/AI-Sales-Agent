@@ -15,7 +15,7 @@ Finds businesses, researches their websites with a local AI model, drafts person
 
 A reply stops the sequence. An opt-out or a hard bounce blocks the address for good. An out-of-office reply changes nothing.
 
-The rules live in `backend/src/services/pipeline.js`. n8n only triggers them on a schedule, and the same jobs can be started by hand on the Workflows page.
+The rules live in `backend/src/services/pipeline.js`. The backend starts them itself on a schedule (`backend/src/services/scheduler.js`), and the same jobs can be started by hand on the Workflows page. n8n is optional.
 
 ## Run with Docker
 
@@ -54,7 +54,7 @@ Set these in `.env` before going live:
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `NOTIFY_WHATSAPP`, `TWILIO_CONTENT_SID` | WhatsApp alerts for meetings and urgent problems. Easier to enter in Settings > Connections |
 | `TRUST_PROXY_HOPS` | Reverse proxies in front of the API. Use 2 for Coolify plus the bundled nginx |
 
-Then in the dashboard: test the connections, fill in **Settings > Company** (the AI uses your services when writing), set your time zone under **Sending**, and change the password. For the schedule, follow [n8n/WORKFLOW_SETUP.md](n8n/WORKFLOW_SETUP.md).
+Then in the dashboard: test the connections, fill in **Settings > Company** (the AI uses your services when writing), set your time zone under **Sending**, and change the password. The schedule needs no setup: the backend runs it. To let n8n run it instead, set `SCHEDULER=off` and follow [n8n/WORKFLOW_SETUP.md](n8n/WORKFLOW_SETUP.md).
 
 ## Tests
 

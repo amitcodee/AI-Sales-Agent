@@ -49,15 +49,16 @@ const runJob = async (name, fn) => {
   try {
     const result = await fn();
     await record('completed', result.processed || 0, result, null);
-    await db.query(
-      "DELETE FROM workflow_executions WHERE workflow_name = $1 AND created_at < NOW() - INTERVAL '30 days'", [name]
-    );
     return result;
   } catch (err) {
     await record('failed', 0, null, err.message).catch(() => {});
     throw err;
   } finally {
     running.delete(name);
+    // After failures too: a job that fails every few minutes would otherwise fill the table for good.
+    await db.query(
+      "DELETE FROM workflow_executions WHERE workflow_name = $1 AND created_at < NOW() - INTERVAL '30 days'", [name]
+    ).catch(() => {});
   }
 };
 

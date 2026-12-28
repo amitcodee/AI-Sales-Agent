@@ -660,3 +660,46 @@ test('a draft that talks about the reader as "they" is written again', async () 
   await ollama.generateFollowUp({ companyName: 'X', originalSubject: 'S', followUpNumber: 3 });
   assert.match(t.ai.prompts.at(-1), /This is the last email/);
 });
+
+test('jobs start on their own: on time, once, later the same day after a miss, and one alert per outage', async () => {
+  const scheduler = require('../src/services/scheduler');
+  const job = (name) => scheduler.JOBS.find((j) => j.name === name);
+  const runs = async (name) => (await t.one('SELECT COUNT(*)::int AS n FROM workflow_executions WHERE workflow_name = $1', [name])).n;
+  const at = (hours, minutes, days = 0) => { const d = new Date(); d.setUTCHours(hours + days * 24, minutes, 0, 0); return d; };
+  await t.db.query("DELETE FROM workflow_executions WHERE workflow_name IN ('follow_ups', 'daily_report', 'inbox')");
+  await t.db.query("DELETE FROM notifications WHERE type = 'workflow_failure'");
+
+  // No mailbox to read: the inbox job waits instead of failing every five minutes.
+  await scheduler.tick(new Date(), [job('follow_ups'), job('inbox')]);
+  await scheduler.tick(new Date(), [job('follow_ups'), job('inbox')]);
+  assert.equal(await runs('follow_ups'), 1);
+  assert.equal(await runs('inbox'), 0);
+  await scheduler.tick(new Date(Date.now() + 61 * 60 * 1000), [job('follow_ups')]);
+  assert.equal(await runs('follow_ups'), 2);
+
+  const reports = () => t.mail.sent.filter((m) => /Daily Report/.test(m.subject)).length;
+  const before = reports();
+  await scheduler.tick(at(8, 59), [job('daily_report')]);
+  assert.equal(await runs('daily_report'), 0);
+  // 11:40 and not 9:00: the server was off in between.
+  await scheduler.tick(at(11, 40), [job('daily_report')]);
+  await scheduler.tick(at(11, 41), [job('daily_report')]);
+  await scheduler.tick(at(23, 59), [job('daily_report')]);
+  assert.equal(await runs('daily_report'), 1);
+  assert.equal(reports(), before + 1);
+  await scheduler.tick(at(9, 0, 2), [job('daily_report')]);
+  assert.equal(await runs('daily_report'), 2);
+
+  // The sending time zone decides what "9:00" is.
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'Asia/Kolkata', days: [0, 1, 2, 3, 4, 5, 6], rounds: 1, holidays: [] });
+  assert.equal(scheduler.isDue(job('daily_report'), {}, new Date('2026-12-28T03:29:00Z'), 'Asia/Kolkata'), false);
+  assert.equal(scheduler.isDue(job('daily_report'), {}, new Date('2026-12-28T03:30:00Z'), 'Asia/Kolkata'), true);
+  await setSetting('working_hours', { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6], rounds: 1, holidays: [] });
+
+  const broken = [{ ...job('inbox'), ready: undefined }];
+  await scheduler.tick(new Date(), broken);
+  await scheduler.tick(new Date(Date.now() + 6 * 60 * 1000), broken);
+  assert.equal(await runs('inbox'), 2);
+  assert.equal((await t.one("SELECT COUNT(*)::int AS n FROM notifications WHERE type = 'workflow_failure'")).n, 1);
+  assert.equal((await t.call('GET', '/pipeline/status')).body.scheduler, true);
+});

@@ -74,7 +74,7 @@ router.get('/status', async (_req, res, next) => {
       db.query('SELECT DISTINCT ON (workflow_name) * FROM workflow_executions ORDER BY workflow_name, started_at DESC'),
       db.query("SELECT * FROM workflow_executions WHERE status = 'failed' ORDER BY started_at DESC LIMIT 10"),
     ]);
-    res.json({ latest: latest.rows, failures: failures.rows, n8nUrl: config.n8n.baseUrl });
+    res.json({ latest: latest.rows, failures: failures.rows, n8nUrl: config.n8n.baseUrl, scheduler: config.scheduler.enabled });
   } catch (err) {
     next(err);
   }
