@@ -33,11 +33,11 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // Nobody reads a sales email on these days ("MM-DD"). working_hours.holidays replaces the list.
 const HOLIDAYS = ['12-24', '12-25', '12-26', '12-31', '01-01'];
-const ROUNDS = 3;
 
 const minutes = (time) => { const [h, m] = String(time).split(':').map(Number); return h * 60 + (m || 0); };
 
 // The day's emails go out in rounds spread over the sending hours, not in one burst when they open.
+// One round an hour, unless working_hours.rounds sets another number.
 const getSendWindow = async (now = new Date()) => {
   const hours = await get('working_hours', null);
   if (!hours?.start || !hours?.end) return { open: true, round: 1, rounds: 1, timezone: 'UTC' };
@@ -57,8 +57,8 @@ const getSendWindow = async (now = new Date()) => {
   const holidays = Array.isArray(hours.holidays) ? hours.holidays : HOLIDAYS;
   if (holidays.includes(`${parts.month}-${parts.day}`)) return { open: false, reason: 'holiday', timezone };
 
-  const rounds = Math.min(Math.max(parseInt(hours.rounds, 10) || ROUNDS, 1), 12);
   const [start, end] = [minutes(hours.start), minutes(hours.end)];
+  const rounds = Math.min(Math.max(parseInt(hours.rounds, 10) || Math.ceil((end - start) / 60), 1), 24);
   const round = Math.min(rounds, Math.floor(((minutes(time) - start) / (end - start)) * rounds) + 1);
   return { open: true, round, rounds, timezone };
 };

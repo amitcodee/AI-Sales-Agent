@@ -1,5 +1,11 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-29 - Sends every hour
+
+### Changed
+- Emails go out in a round every hour of the sending hours, not in three rounds a day. With three rounds, once a round's share was out nothing more was sent for up to three hours. With 9:00 to 18:00 and 45 a day, that is now 5 an hour. An hour that was missed is caught up in the next one
+- The number of rounds in Settings > Sending is empty by default, which means every hour. A stored 3, the old default, is removed on upgrade; any other number stays
+
 ## 2026-12-28 - Runs every day on its own
 
 ### Fixed

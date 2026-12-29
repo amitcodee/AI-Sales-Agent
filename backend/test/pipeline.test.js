@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { setup } = require('./helpers');
 
 let t;
@@ -615,16 +617,32 @@ test('a corrected contact address applies to emails not yet sent', async () => {
   assert.equal((await t.call('POST', '/messages', { ...byHand, to_email: 'right@corrected.test' })).status, 201);
 });
 
-test('the day\'s emails go out in rounds, and not on holidays', async () => {
+test('the day\'s emails go out in a round every hour, and not on holidays', async () => {
   const settings = require('../src/services/settings');
-  await setSetting('working_hours', { start: '09:00', end: '18:00', timezone: 'America/Chicago', days: [1, 2, 3, 4, 5] });
+  const chicago = { start: '09:00', end: '18:00', timezone: 'America/Chicago', days: [1, 2, 3, 4, 5] };
+  await setSetting('working_hours', chicago);
   const at = async (iso) => { const w = await settings.getSendWindow(new Date(iso)); return w.open ? `${w.round}/${w.rounds}` : w.reason; };
-  assert.equal(await at('2026-12-28T15:30:00Z'), '1/3'); // Monday 09:30 in Chicago
-  assert.equal(await at('2026-12-28T18:30:00Z'), '2/3');
-  assert.equal(await at('2026-12-28T23:59:00Z'), '3/3');
+  assert.equal(await at('2026-12-28T15:30:00Z'), '1/9'); // Monday 09:30 in Chicago
+  assert.equal(await at('2026-12-28T16:00:00Z'), '2/9');
+  assert.equal(await at('2026-12-28T18:30:00Z'), '4/9');
+  assert.equal(await at('2026-12-28T23:59:00Z'), '9/9');
   assert.equal(await at('2026-12-29T00:00:00Z'), 'outside working hours');
   assert.equal(await at('2026-12-25T16:00:00Z'), 'holiday'); // a Friday
   assert.equal(await at('2026-12-26T16:00:00Z'), 'outside working hours'); // Saturday
+  // Half hours count as a round of their own.
+  await setSetting('working_hours', { ...chicago, start: '09:30' });
+  assert.equal(await at('2026-12-28T23:59:00Z'), '9/9');
+  // A number chosen in Settings still applies.
+  await setSetting('working_hours', { ...chicago, rounds: 2 });
+  assert.equal(await at('2026-12-28T20:00:00Z'), '2/2');
+
+  // The upgrade drops the 3 that every save used to store, and keeps any other choice.
+  const upgrade = fs.readFileSync(path.join(t.db.findSqlDir(), 'migrations', '004_hourly_rounds.sql'), 'utf8');
+  await t.db.query(upgrade);
+  assert.equal(await at('2026-12-28T20:00:00Z'), '2/2');
+  await setSetting('working_hours', { ...chicago, rounds: 3 });
+  await t.db.query(upgrade);
+  assert.equal(await at('2026-12-28T15:30:00Z'), '1/9');
 
   const everyDay = { start: '00:00', end: '24:00', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6] };
   const today = new Date().toISOString().substring(5, 10);

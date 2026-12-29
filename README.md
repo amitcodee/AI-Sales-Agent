@@ -9,7 +9,7 @@ Finds businesses, researches their websites with a local AI model, drafts person
 | Discover | Imports businesses that list a website in OpenStreetMap (off until configured in Settings > Leads) | 01, daily |
 | Prepare | Scores the lead, researches its website, finds and checks email addresses, drafts an email | 15, every 15 min |
 | Approve | **You** approve, edit or reject each draft in the approval queue | |
-| Send | Sends approved emails during working hours, within the daily and per-domain limits | 08, every 10 min |
+| Send | Sends approved emails during working hours, an even share of the daily limit each hour, within the per-domain limit | 08, every 10 min |
 | Follow up | Drafts up to three follow-ups, each approved like the first | 09, hourly |
 | Reply | Reads replies, classifies them, records meeting requests and alerts you | 10, every 5 min |
 
