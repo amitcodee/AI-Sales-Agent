@@ -677,6 +677,11 @@ test('a draft that talks about the reader as "they" is written again', async () 
   t.ai.replies.push({ subject: 'Re: S', body: 'Short note.' });
   await ollama.generateFollowUp({ companyName: 'X', originalSubject: 'S', followUpNumber: 3 });
   assert.match(t.ai.prompts.at(-1), /This is the last email/);
+  // A sign-off on the same line as the text would otherwise keep the draft out of automatic sending.
+  t.ai.replies.push({ subject: 'Your bakery website', body: 'Hello,\n\nYou bake to order. May I send two ideas by email? Best, [Your Name]' });
+  assert.equal((await ollama.generateColdEmail({ companyName: 'X' })).body, 'Hello,\n\nYou bake to order. May I send two ideas by email?');
+  t.ai.replies.push({ subject: 'Your bakery website', body: 'Hello,\n\nYou bake to order. Thanks for reading this far. May I send two ideas? Best regards,\n[Your Name]' });
+  assert.equal((await ollama.generateColdEmail({ companyName: 'X' })).body, 'Hello,\n\nYou bake to order. Thanks for reading this far. May I send two ideas?');
 });
 
 test('jobs start on their own: on time, once, later the same day after a miss, and one alert per outage', async () => {

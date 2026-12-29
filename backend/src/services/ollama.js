@@ -48,7 +48,8 @@ const toList = (value) => (Array.isArray(value) ? value : value ? [value] : [])
   .filter(Boolean);
 
 // The app adds the real signature. Models write their own anyway, often with "[Your Name]".
-const SIGN_OFF = /\n\s*(best|kind|warm) regards,?\s*(\n[^\n]{0,60}){0,4}$|\n\s*(best|regards|sincerely|cheers|thanks|thank you),?[ \t]*(\n[^\n]{0,60}){0,4}$/i;
+// It may start on a line of its own or right after the last sentence: "...by email? Best, [Your Name]".
+const SIGN_OFF = /(?:\n|(?<=[.!?]))\s*(?:(?:best|kind|warm) regards|best|regards|sincerely|cheers|thanks|thank you),?[ \t]*(?:\[[^\]\n]{2,40}\])?\s*(?:\n[^\n]{0,60}){0,4}$/i;
 
 // Small models ignore the length limit and put half the email into the subject.
 const shortSubject = (subject, max = 70) => {

@@ -4,6 +4,10 @@
 
 ### Changed
 - Emails go out in a round every hour of the sending hours, not in three rounds a day. With three rounds, once a round's share was out nothing more was sent for up to three hours. With 9:00 to 18:00 and 45 a day, that is now 5 an hour. An hour that was missed is caught up in the next one
+### Fixed
+- In automatic mode some drafts still waited for approval. The AI ended them with "Best, [Your Name]" on the same line as the text, and only a sign-off on a line of its own was removed. Both are removed now, so these drafts go out without anyone approving them
+
+### Changed (settings)
 - The number of rounds in Settings > Sending is empty by default, which means every hour. A stored 3, the old default, is removed on upgrade; any other number stays
 
 ## 2026-12-28 - Runs every day on its own
