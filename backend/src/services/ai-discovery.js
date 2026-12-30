@@ -60,6 +60,44 @@ Answer with this JSON and nothing else:
   })).filter((lead) => lead.company_name && hostOf(lead.website) && !LISTING.test(hostOf(lead.website)));
 };
 
+// New places and kinds of business to search, like the ones that worked best so far.
+// `stats` rows: { place, industry, leads, reachable, interested }.
+const suggest = async ({ areas, businesses, stats = [], places = 2, kinds = 1 }) => {
+  const { text: answer } = await providers.ask({
+    system: 'You plan where a small web design business looks for customers. Answer with valid JSON only.',
+    prompt: `We search the web for local businesses and email them an offer. Choose where to search next.
+
+Places we already search:
+${areas.join('\n')}
+
+Kinds of business we already search, one line each:
+${businesses.join('\n')}
+
+Results so far (reachable = we found a real email address, interested = they answered with interest):
+${stats.map((s) => `${s.place || 'unknown place'}, ${s.industry || 'unknown kind'}: ${s.leads} found, ${s.reachable} reachable, ${s.interested} interested`).join('\n') || 'None yet'}
+
+Rules:
+- Name ${places} new places in the same country and written in the same form as the ones above. Choose cities of a similar size with many independent local businesses. Prefer places like those with the most interested and reachable results.
+- Name ${kinds} new kind of business, written as one line in the same form as the lines above. Choose small local businesses that depend on being found online and often have a weak website. Prefer kinds like those with the most interested and reachable results.
+- Nothing that is already in the lists above.
+
+Answer with this JSON and nothing else:
+{"locations": [""], "businesses": [""]}`,
+  });
+  let data;
+  try { data = JSON.parse(answer.match(/\{[\s\S]*\}/)?.[0]); } catch {}
+  if (!data || typeof data !== 'object') {
+    throw Object.assign(new Error('The AI did not return usable places to search.'), { status: 502 });
+  }
+  const fresh = (list, known, max) => {
+    const seen = new Set(known.map((item) => item.toLowerCase()));
+    return (Array.isArray(list) ? list : []).map((item) => text(item, 120).replace(/\s+/g, ' '))
+      .filter((item) => item.length >= 3 && !/[[\]{}<>]/.test(item) && !seen.has(item.toLowerCase()) && seen.add(item.toLowerCase()))
+      .slice(0, max);
+  };
+  return { areas: fresh(data.locations, areas, places), businesses: fresh(data.businesses, businesses, kinds) };
+};
+
 // AI models invent addresses. One counts only if it really is on the page the AI names.
 const confirmEmail = async ({ email, email_source_url: page }) => {
   if (!email || !/^https?:\/\//i.test(page)) return null;
@@ -75,4 +113,4 @@ const confirmEmail = async ({ email, email_source_url: page }) => {
   }
 };
 
-module.exports = { search, confirmEmail };
+module.exports = { search, suggest, confirmEmail };

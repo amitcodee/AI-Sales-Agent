@@ -896,6 +896,45 @@ const runPipeline = ({ limit = 5, time = PIPELINE_TIME } = {}) => runJob('lead_p
   return result;
 });
 
+// With "choose by itself" on, a run searches this many places, the next run the next ones.
+const AREAS_PER_RUN = 5;
+const MAX_AREAS = 40;
+const MAX_BUSINESSES = 20;
+
+// Adds places and kinds of business to the search lists, like the ones that brought the most reachable
+// and interested businesses. A target list that is in use gets them too, or the new leads would not qualify.
+const widenSearch = async (cfg, areas, businesses) => {
+  const places = Math.min(2, MAX_AREAS - areas.length);
+  const kinds = Math.min(1, MAX_BUSINESSES - businesses.length);
+  if (places <= 0 && kinds <= 0) return null;
+  const { rows: stats } = await db.query(
+    `SELECT l.location_city AS place, l.industry, COUNT(DISTINCT l.id)::int AS leads,
+            COUNT(DISTINCT l.id) FILTER (WHERE c.status = 'verified')::int AS reachable,
+            COUNT(DISTINCT r.id) FILTER (WHERE r.classification IN
+              ('positive', 'interested', 'more_info', 'pricing_request', 'meeting_request'))::int AS interested
+     FROM leads l LEFT JOIN contacts c ON c.lead_id = l.id LEFT JOIN replies r ON r.lead_id = l.id
+     WHERE l.source = 'ai_search' GROUP BY 1, 2 ORDER BY interested DESC, reachable DESC, leads DESC LIMIT 30`
+  );
+  const found = await aiDiscovery.suggest({ areas, businesses, stats, places: Math.max(places, 0), kinds: Math.max(kinds, 0) });
+  const added = { areas: found.areas.slice(0, Math.max(places, 0)), businesses: found.businesses.slice(0, Math.max(kinds, 0)) };
+  if (added.areas.length + added.businesses.length === 0) return null;
+
+  const update = (key, value) => db.query('UPDATE settings SET value = $2, updated_at = NOW() WHERE key = $1', [key, JSON.stringify(value)]);
+  await update('lead_discovery_config', { ...cfg, areas: [...areas, ...added.areas], businesses: [...businesses, ...added.businesses] });
+  const extend = async (key, items) => {
+    const list = asList(await settings.get(key, []));
+    const have = list.map((item) => String(item).toLowerCase());
+    const more = items.filter((item) => item && !have.includes(item.toLowerCase()));
+    if (list.length > 0 && more.length > 0) await update(key, [...list, ...more]);
+  };
+  // "Tampa, Florida" is stored on a lead as the city "Tampa".
+  await extend('target_locations', added.areas.map((area) => area.split(',')[0].trim()));
+  // "Beauty: salons, gyms" finds leads whose industry is "salon" or "gym".
+  await extend('target_industries', added.businesses.flatMap((line) => line.split(/[:,]/)).map((item) => item.trim().replace(/s$/i, '')));
+  await logActivity('search_widened', 'settings', null, added);
+  return added;
+};
+
 const discoverLeads = () => runJob('lead_discovery', async () => {
   const cfg = await settings.get('lead_discovery_config', {});
   const areas = asList(cfg?.areas);
@@ -934,8 +973,14 @@ const discoverLeads = () => runJob('lead_discovery', async () => {
   // of the list per run, and the next line in the next run, until every place has had every line.
   const { rows: [{ runs }] } = await db.query("SELECT COUNT(*)::int AS runs FROM workflow_executions WHERE workflow_name = 'lead_discovery'");
 
+  // Choosing by itself makes the list of places grow, so a run takes a few of them and the next run the next ones.
+  const auto = cfg?.auto === true && useAi && businesses.length > 0;
+  const turn = auto && areas.length > AREAS_PER_RUN
+    ? Array.from({ length: AREAS_PER_RUN }, (_, i) => areas[(runs * AREAS_PER_RUN + i) % areas.length])
+    : areas;
+
   // One place failing must not lose the others.
-  for (const [index, area] of areas.entries()) {
+  for (const [index, area] of turn.entries()) {
     if (useMap && categories.length > 0) {
       await importFrom(() => discovery.discover({ areas: [area], categories, limit: cfg.limit }));
     }
@@ -959,7 +1004,16 @@ const discoverLeads = () => runJob('lead_discovery', async () => {
     }
   }
   if (failures.length > 0 && failures.length === searches) throw failures[0];
-  return { processed: total.created, ...total };
+
+  // Fewer new businesses than emails that may go out in a day: the lists are running dry or are too short.
+  let added = null;
+  if (auto && total.created < (await settings.getSendLimits()).daily) {
+    added = await widenSearch(cfg, areas, businesses).catch((err) => {
+      total.errors.push({ error: `New places to search: ${err.message}` });
+      return null;
+    });
+  }
+  return { processed: total.created, ...total, ...(added && { added }) };
 });
 
 const sendDailyReport = () => runJob('daily_report', async () => {

@@ -1,5 +1,12 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-30 - Chooses where to search by itself
+
+### Added
+- Settings > Leads has "Choose new locations and types of business by itself", for AI web search. When a day's search finds fewer new businesses than the daily email limit, the AI adds two locations and one type of business to the search lists. It is shown what each place and kind of business brought so far (found, reachable by email, answered with interest) and chooses similar ones in the same country
+- With it on, a search takes five locations and the next search the next five, so a growing list does not make every search longer. The lists stop growing at 40 locations and 20 types of business
+- A target list that is in use gets the new entries too, so the new leads still qualify. Each addition is in the Activity Log as "search widened"
+
 ## 2026-12-30 - Follow-ups that ask for less each time
 
 ### Changed

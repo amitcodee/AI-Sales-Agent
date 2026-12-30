@@ -492,6 +492,52 @@ test('AI search gives every place every business category in turn', async () => 
   assert.notEqual(seen[0].split(':')[1], seen[1].split(':')[1], 'different categories in one run');
 });
 
+test('the search adds places and kinds of business by itself when it finds too few', async () => {
+  const aiDiscovery = require('../src/services/ai-discovery');
+  const original = { search: aiDiscovery.search, suggest: aiDiscovery.suggest };
+  const config = async () => (await t.one("SELECT value FROM settings WHERE key = 'lead_discovery_config'")).value;
+  const run = async () => (await t.call('POST', '/pipeline/jobs/discovery')).body;
+  const seen = [];
+  let asked;
+  aiDiscovery.search = async ({ area }) => { seen.push(area); return []; };
+  aiDiscovery.suggest = async (input) => { asked = input; return { areas: ['Dallas, Texas'], businesses: ['Pets: groomers, vets'] }; };
+  try {
+    // Off: the lists stay as they are.
+    await setSetting('lead_discovery_config', { enabled: true, source: 'ai', areas: ['Austin, Texas'], businesses: ['Food: bakeries'], limit: 5 });
+    await run();
+    assert.equal(asked, undefined);
+
+    await setSetting('target_locations', ['Austin']);
+    await setSetting('target_industries', []);
+    await setSetting('lead_discovery_config', { ...await config(), auto: true });
+    const result = await run();
+    assert.deepEqual(result.added, { areas: ['Dallas, Texas'], businesses: ['Pets: groomers, vets'] });
+    assert.deepEqual(asked.areas, ['Austin, Texas']);
+    assert.deepEqual((await config()).areas, ['Austin, Texas', 'Dallas, Texas']);
+    assert.deepEqual((await config()).businesses, ['Food: bakeries', 'Pets: groomers, vets']);
+    assert.equal((await config()).auto, true);
+    // A target list in use gets the new place, an empty one stays empty.
+    assert.deepEqual((await t.one("SELECT value FROM settings WHERE key = 'target_locations'")).value, ['Austin', 'Dallas']);
+    assert.deepEqual((await t.one("SELECT value FROM settings WHERE key = 'target_industries'")).value, []);
+
+    // A long list: five places a run, the next run the next five. A failing AI does not fail the search.
+    const areas = Array.from({ length: 12 }, (_, i) => `City ${i}`);
+    await setSetting('lead_discovery_config', { ...await config(), areas });
+    aiDiscovery.suggest = async () => { throw new Error('no answer'); };
+    seen.length = 0;
+    const first = await run();
+    await run();
+    assert.equal(seen.length, 10);
+    assert.equal(new Set(seen).size, 10);
+    assert.match(first.errors.at(-1).error, /New places to search: no answer/);
+    assert.deepEqual((await config()).areas, areas);
+  } finally {
+    Object.assign(aiDiscovery, original);
+    await setSetting('lead_discovery_config', { enabled: false });
+    await setSetting('target_locations', []);
+  }
+});
+
 test('the pipeline stops taking leads when its time is up', async () => {
   const pipeline = require('../src/services/pipeline');
   for (const name of ['Slow A', 'Slow B']) await t.call('POST', '/leads', { company_name: name });

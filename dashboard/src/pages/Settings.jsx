@@ -408,10 +408,11 @@ export default function Settings() {
               industries: toLines(s.target_industries), locations: toLines(s.target_locations), enabled: s.lead_discovery_config?.enabled === true,
               source: s.lead_discovery_config?.source || 'openstreetmap', businesses: toLines(s.lead_discovery_config?.businesses),
               areas: toLines(s.lead_discovery_config?.areas), categories: toLines(s.lead_discovery_config?.categories), limit: s.lead_discovery_config?.limit ?? 25,
+              auto: s.lead_discovery_config?.auto === true,
             }}
             onSave={f => save({
               target_industries: fromLines(f.industries), target_locations: fromLines(f.locations),
-              lead_discovery_config: { enabled: f.enabled, source: f.source, businesses: fromLines(f.businesses), areas: fromLines(f.areas), categories: fromLines(f.categories), limit: Number(f.limit) },
+              lead_discovery_config: { enabled: f.enabled, source: f.source, businesses: fromLines(f.businesses), areas: fromLines(f.areas), categories: fromLines(f.categories), limit: Number(f.limit), auto: f.auto },
             })}>
             {(f, set) => <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -431,6 +432,12 @@ export default function Settings() {
                 {f.source !== 'openstreetmap' && <Field title="Types of business" hint="One category per line, in your own words, e.g. Beauty: salons, gyms, yoga studios. Each search takes one line per location, in turn."><textarea className="input-field" rows={4} value={f.businesses} onChange={set('businesses')} /></Field>}
                 {f.source !== 'ai' && <Field title="OpenStreetMap categories" hint="Tags, one per line, e.g. shop=furniture or craft=carpenter."><textarea className="input-field" rows={4} value={f.categories} onChange={set('categories')} /></Field>}
               </div>
+              {f.source !== 'openstreetmap' && <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={f.auto} onChange={set('auto')} />
+                <span>Choose new locations and types of business by itself
+                  <span className="block text-xs text-gray-500">When a day's search finds fewer new businesses than your daily email limit, the AI adds two locations and one type of business to the lists above, like the ones that worked best so far. Each search then takes five locations, in turn. You can remove any line.</span>
+                </span>
+              </label>}
               <Field title="Leads per location and run" hint="AI search finds at most 25."><input className="input-field w-24" type="number" min="1" max="200" required value={f.limit} onChange={set('limit')} /></Field>
             </>}
           </Section>
