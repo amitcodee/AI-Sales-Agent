@@ -361,7 +361,7 @@ function OpenWa({ saved, onSaved }) {
 
       {hasServer && (
         <>
-          <Field title="Message" hint="{company} becomes the business name. Empty: a standard text that mentions your email and offers two or three ideas.">
+          <Field title="Message" hint="Leave empty and the AI writes a different message for each business, from what it learned about them, like the emails. Write your own text here to send the same one to everybody; {company} becomes the business name.">
             <textarea className="input-field" rows={3} maxLength={1000} value={form.message} onChange={set('message')} />
           </Field>
           <Field title="Messages per day" hint="For automatic sending. Start with 5 to 10."><input className="input-field w-24" type="number" min="1" max="50" required value={form.daily} onChange={set('daily')} /></Field>

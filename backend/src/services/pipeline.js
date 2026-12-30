@@ -549,6 +549,25 @@ const sendMessage = async (messageId, userId = null) => {
 // ---------------------------------------------------------------- WhatsApp (OpenWA)
 
 // One message per business, ever. A number that is not on WhatsApp is remembered, so it is not asked again.
+// With no text of the owner's in Settings, the AI writes one for this business from its research.
+// Any failure there gives '', and the standard text goes out instead.
+const writeWhatsApp = async (lead) => {
+  try {
+    if (!(await ollama.canWrite())) return '';
+    const { rows } = await db.query(
+      "SELECT summary FROM research WHERE lead_id = $1 AND research_status = 'completed' ORDER BY created_at DESC LIMIT 1", [lead.id]
+    );
+    const company = await settings.get('company_info', {});
+    return (await ollama.generateWhatsApp({
+      companyName: lead.company_name, industry: lead.industry, about: rows[0]?.summary,
+      serviceOffered: asList(company?.services).join(', '), ourCompany: company?.name,
+    })) || '';
+  } catch (err) {
+    console.error(`WhatsApp text for ${lead.company_name}: ${err.message}`);
+    return '';
+  }
+};
+
 const sendWhatsApp = async (leadId, userId = null) => {
   const lead = await getRow('leads', leadId, 'Lead');
   if (lead.status === 'unsubscribed') throw fail(409, 'This business asked not to be contacted');
@@ -562,10 +581,11 @@ const sendWhatsApp = async (leadId, userId = null) => {
     await mark('not_on_whatsapp');
     return { sent: false, reason: `+${number} is not on WhatsApp` };
   }
-  await openwa.sendText(found.chatId, openwa.messageFor(lead));
+  const text = openwa.messageFor(lead, config.openwa.message ? '' : await writeWhatsApp(lead));
+  await openwa.sendText(found.chatId, text);
   await mark('sent');
-  await logActivity('whatsapp_sent', 'lead', leadId, { to: `+${number}` }, userId);
-  return { sent: true, to: `+${number}` };
+  await logActivity('whatsapp_sent', 'lead', leadId, { to: `+${number}`, text }, userId);
+  return { sent: true, to: `+${number}`, text };
 };
 
 // Runs every ten minutes and sends at most one message, so a day's messages are spread out.

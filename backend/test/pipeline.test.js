@@ -582,7 +582,7 @@ test('WhatsApp through OpenWA: one message per business, only to numbers on What
     assert.equal((await t.call('POST', '/integrations/test/openwa')).body.success, true);
 
     // By hand: sent once, a second time is refused.
-    assert.deepEqual((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).body, { sent: true, to: '+15125550142' });
+    assert.deepEqual((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).body, { sent: true, to: '+15125550142', text: `Hi Chat ${n}, an idea?` });
     assert.equal((await lead(first)).whatsapp_status, 'sent');
     assert.equal((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).status, 409);
     assert.equal(sends(), 1);
@@ -612,13 +612,25 @@ test('WhatsApp through OpenWA: one message per business, only to numbers on What
     assert.equal((await lead(notEmailed)).whatsapp_status, null);
     assert.equal(sends(), 2);
 
-    // The phone is no longer linked: the job fails and says what to do, and nothing is sent.
+    // No text in Settings: the AI writes one for each business. An unusable answer is asked for again,
+    // and when the AI gives nothing the standard text goes out.
     await connect({ message: '', auto: true, daily: 10 });
+    const written = 'Hello, I sent you an email about your website. You repair bikes and sell parts in Austin. May I send you two or three ideas for it?';
+    t.ai.replies.push({ message: 'Hello [Name]! Visit https://x.test' }, { message: written });
+    const own = (await t.call('POST', `/pipeline/leads/${waiting[2]}/whatsapp`)).body;
+    assert.equal(own.text, `${written} If you would rather not hear from me, just say so.`);
+    assert.match(t.ai.prompts.at(-1), /one short WhatsApp message[\s\S]*Company: Chat \d+/);
+    t.ai.replies.push({ message: '' }, { message: 'Too short?' });
+    const standard = (await t.call('POST', `/pipeline/leads/${await newLead('(512) 555-0142')}/whatsapp`)).body;
+    assert.match(standard.text, /^Hello, I sent you an email about the Chat \d+ website\./);
+    assert.equal(sends(), 4);
+
+    // The phone is no longer linked: the job fails and says what to do, and nothing is sent.
     t.site.pages[base] = JSON.stringify({ status: 'qr_ready' });
     const failed = await t.call('POST', '/pipeline/jobs/whatsapp');
     assert.equal(failed.status, 502);
     assert.match(failed.body.error, /not connected \(qr_ready\)/);
-    assert.equal(sends(), 2);
+    assert.equal(sends(), 4);
   } finally {
     await connect({ url: '' });
     await setSetting('working_hours', {});

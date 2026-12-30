@@ -57,7 +57,11 @@ const numberOf = (phone) => {
   return digits.length >= 11 && digits.length <= 15 ? digits : '';
 };
 
-const messageFor = (lead) => (config.openwa.message || DEFAULT_MESSAGE).replace(/\{company\}/gi, lead.company_name);
+const OPT_OUT = 'If you would rather not hear from me, just say so.';
+// The owner's own text, or the standard one. `written` is a message the AI wrote for this business.
+const messageFor = (lead, written = '') => (written
+  ? `${written} ${OPT_OUT}`
+  : (config.openwa.message || DEFAULT_MESSAGE).replace(/\{company\}/gi, lead.company_name));
 
 // { exists, chatId }
 const check = async (number) => {

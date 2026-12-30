@@ -17,6 +17,7 @@ const LIST = { type: 'array', items: TEXT };
 const FLAG = { type: 'boolean' };
 const schema = (properties) => ({ type: 'object', properties, required: Object.keys(properties) });
 const EMAIL_SCHEMA = schema({ subject: TEXT, body: TEXT });
+const MESSAGE_SCHEMA = schema({ message: TEXT });
 const RESEARCH_SCHEMA = schema({ summary: TEXT, ...Object.fromEntries(RESEARCH_LISTS.map((key) => [key, LIST])) });
 const REPLY_SCHEMA = schema({
   classification: { type: 'string', enum: CLASSIFICATIONS },
@@ -266,6 +267,47 @@ Respond in this JSON format:
 Respond ONLY with valid JSON.`;
 
     return this.generateEmail(prompt, 'You write short, plain emails from one small business to another. You speak to the reader directly and never invent business details. Output valid JSON only.');
+  }
+
+  // One short WhatsApp message for one business, or null when the model gives nothing usable.
+  async generateWhatsApp(data) {
+    const prompt = `Write one short WhatsApp message from us to a local business. We sent them an email about their website a little earlier.
+
+THE READER. Write to them as "you" and "your". Never call them "they" or "their".
+Company: ${data.companyName}
+Their Industry: ${data.industry || 'Unknown'}
+About them: ${data.about || 'Unknown'}
+
+US, the sender.
+Our Service: ${data.serviceOffered || 'Web development and digital services'}
+Our Company: ${data.ourCompany || FREELANCER}
+
+How to write it:
+- Start with "Hello," and say in a few words that you sent an email about their website
+- Then one specific thing they do, taken from "About them", said to them directly. If "About them" is unknown, name their kind of business instead
+- Last sentence: one short question that a yes or no answers, asking whether you may send two or three ideas for their website
+- Ask for nothing else: no call, no meeting, no link
+- Between 25 and 45 words, one paragraph, everyday words
+- Do not praise them and do not say anything on their website is wrong
+- No made-up facts, no exclamation marks, no emoji, no placeholders in square brackets, no name at the end
+
+Respond in this JSON format:
+{
+  "message": "The message here"
+}
+
+Respond ONLY with valid JSON.`;
+    const attempt = async () => {
+      const result = await this.generate(prompt, {
+        system: 'You write short, plain messages from one small business to another. You speak to the reader directly and never invent business details. Output valid JSON only.',
+        temperature: 0.7, format: MESSAGE_SCHEMA, maxTokens: 300,
+      });
+      const text = toText(parseJson(result.text)?.message).replace(SIGN_OFF, '').replace(/\s+/g, ' ').trim();
+      const usable = text.length >= 60 && text.length <= 500 && text.includes('?')
+        && !WEAK_BODY.test(text) && !/[\[\]{}!]|https?:|www\./i.test(text);
+      return usable ? text : null;
+    };
+    return (await attempt()) || attempt();
   }
 
   async generateFollowUp(data) {
