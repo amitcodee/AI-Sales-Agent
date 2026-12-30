@@ -209,5 +209,5 @@ test('upgrade removes replies that were stored twice and keeps their meeting', a
   const left = (await t.db.query("SELECT id FROM replies WHERE imap_message_id = '<dup@dup.test>'")).rows;
   assert.deepEqual(left.map((r) => r.id), [ids[0]], 'the first copy stays');
   assert.equal((await t.one('SELECT reply_id FROM meetings WHERE id = $1', [meeting.id])).reply_id, ids[0]);
-  assert.equal((await t.one('SELECT COUNT(*)::int n FROM schema_migrations')).n, 4);
+  assert.equal((await t.one('SELECT COUNT(*)::int n FROM schema_migrations')).n, 5);
 });

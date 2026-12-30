@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useApi, useAction } from '../hooks/useApi';
 import api from '../utils/api';
@@ -265,6 +265,110 @@ function WhatsApp({ saved, onSaved }) {
   );
 }
 
+function OpenWa({ saved, onSaved }) {
+  const { busy, run } = useAction();
+  const [form, setForm] = useState({ ...saved, password: '' });
+  const [result, setResult] = useState(null);
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  // The phone: null until asked. { ready, status, phone, qr }
+  const [phone, setPhone] = useState(null);
+  const [number, setNumber] = useState('');
+  const [code, setCode] = useState('');
+  const hasServer = saved.has_password && saved.url;
+  const linking = phone && !phone.ready && phone.status !== 'not_connected' && phone.status !== 'disconnected';
+
+  useEffect(() => {
+    if (!hasServer) return undefined;
+    let stop = false;
+    api.get('/integrations/openwa/status').then(s => { if (!stop) setPhone(s); }).catch(() => {});
+    return () => { stop = true; };
+  }, [hasServer]);
+  // While a phone is being linked the QR code changes every few seconds.
+  useEffect(() => {
+    if (!linking) return undefined;
+    const timer = setInterval(() => api.get('/integrations/openwa/status').then(setPhone).catch(() => {}), 4000);
+    return () => clearInterval(timer);
+  }, [linking]);
+  const step = (key, request, success) => run(key, async () => {
+    setResult(null);
+    try { setPhone(await request()); if (success) setCode(''); } catch (err) { setResult({ success: false, error: err.message }); }
+  });
+
+  return (
+    <form className="space-y-4" onSubmit={async e => {
+      e.preventDefault();
+      setResult(null);
+      const data = await run('save', () => api.put('/settings/connections/openwa', { ...form, daily: Number(form.daily) }), 'Settings saved');
+      if (data) { setForm({ ...data.openwa, password: '' }); onSaved(data); }
+    }}>
+      <p className="text-sm rounded-lg p-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+        OpenWA sends from a normal WhatsApp account. WhatsApp can restrict or ban a number that writes to people who did not ask for it. Use a separate number you can afford to lose, never your main one, and keep the number of messages low.
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Field title="OpenWA server address" hint="Where your OpenWA runs. Clear this to turn WhatsApp to leads off."><input className="input-field" autoComplete="off" placeholder="http://openwa:2785" value={form.url} onChange={set('url')} /></Field>
+        <Field title="API key" hint={saved.has_password ? 'Leave empty to keep the saved key.' : 'From OpenWA, with the role operator or admin.'}>
+          <input className="input-field" type="password" autoComplete="new-password" placeholder={saved.has_password ? '••••••••' : 'owa_k1_...'} value={form.password} onChange={set('password')} />
+        </Field>
+        <Field title="Messages per day" hint="For automatic sending. Start with 5 to 10 on a new number."><input className="input-field w-24" type="number" min="1" max="50" required value={form.daily} onChange={set('daily')} /></Field>
+      </div>
+      <Field title="Message" hint="{company} becomes the business name. Empty: a standard text that mentions your email and offers two or three ideas.">
+        <textarea className="input-field" rows={3} maxLength={1000} value={form.message} onChange={set('message')} />
+      </Field>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={form.auto === true} onChange={set('auto')} />
+        <span>Send automatically after the first email
+          <span className="block text-xs text-gray-500">One message every ten minutes at most, in the sending hours, to businesses that got the first email and have a phone number on WhatsApp. Off: you send with the button on a lead.</span>
+        </span>
+      </label>
+      <button className="btn-primary" disabled={busy !== null}>{busy === 'save' ? 'Saving...' : 'Save'}</button>
+
+      {hasServer && (
+        <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3">
+          <h4 className="font-medium">Your WhatsApp</h4>
+          {phone?.ready ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="badge badge-green">Connected{phone.phone ? ` as +${String(phone.phone).replace(/\D/g, '')}` : ''}</span>
+              <button type="button" className="btn-secondary" disabled={busy !== null}
+                onClick={() => step('unlink', () => api.post('/integrations/openwa/disconnect'), true)}>{busy === 'unlink' ? 'Disconnecting...' : 'Disconnect'}</button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="btn-primary" disabled={busy !== null}
+                onClick={() => step('connect', () => api.post('/integrations/openwa/connect'), true)}>
+                {busy === 'connect' ? 'Starting...' : linking ? 'Start again' : 'Connect WhatsApp'}
+              </button>
+              {linking && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                  <div className="space-y-2">
+                    <p className="font-medium">1. Scan the QR code</p>
+                    <p className="text-gray-500">On the phone: WhatsApp &gt; Settings &gt; Linked devices &gt; Link a device.</p>
+                    {phone.qr
+                      ? <img src={phone.qr} alt="QR code to link WhatsApp" className="w-56 h-56 bg-white p-2 rounded" />
+                      : <p className="text-gray-400">{phone.status === 'authenticating' ? 'Scanned. Finishing...' : 'Getting the QR code, a few seconds...'}</p>}
+                  </div>
+                  <div className="space-y-2">
+                    <p className="font-medium">or 2. Type a code on the phone</p>
+                    <p className="text-gray-500">On the phone: Linked devices &gt; Link a device &gt; Link with phone number instead.</p>
+                    <div className="flex gap-2">
+                      <input className="input-field" type="tel" placeholder="+919876543210" aria-label="Phone number of this WhatsApp" value={number} onChange={e => setNumber(e.target.value)} />
+                      <button type="button" className="btn-secondary whitespace-nowrap" disabled={busy !== null || !number.trim()} onClick={() => run('code', async () => {
+                        setResult(null);
+                        try { setCode((await api.post('/integrations/openwa/pairing-code', { phone: number })).code); } catch (err) { setResult({ success: false, error: err.message }); }
+                      })}>{busy === 'code' ? 'Asking...' : 'Get code'}</button>
+                    </div>
+                    {code && <p className="text-2xl font-mono tracking-widest">{code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code}</p>}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <TestResult result={result} />
+    </form>
+  );
+}
+
 function AlertAddresses({ saved, onSaved }) {
   const { busy, run } = useAction();
   return (
@@ -308,6 +412,7 @@ function Connections() {
       {block('Incoming mail (IMAP)', 'Reads replies to your emails. Other mail is left alone.', <MailServer type="imap" saved={c.imap} onSaved={setUpdated} />)}
       {block('Alert addresses', 'Who gets alerts and the daily report.', <AlertAddresses saved={c.notifications} onSaved={setUpdated} />)}
       {block('WhatsApp alerts (Twilio)', 'Messages you when a meeting is requested, confirmed or cancelled, and when something urgent breaks.', <WhatsApp saved={c.whatsapp} onSaved={setUpdated} />)}
+      {block('WhatsApp to leads (OpenWA)', 'Sends one WhatsApp message to a business, through your own OpenWA server. Free, but not an official WhatsApp service.', <OpenWa saved={c.openwa} onSaved={setUpdated} />)}
       {block('AI platform with web search', 'Finds leads on the internet for the locations you set under Leads.', <AiPlatform saved={c.ai} onSaved={setUpdated} />)}
       {block('AI on your server (Ollama)', 'Writes the drafts and reads the replies, free of charge. It cannot search the web.', <OllamaModel saved={c.ollama} onSaved={setUpdated} />)}
     </div>

@@ -10,8 +10,8 @@ const providers = require('./ai-providers');
 
 const KEY = 'connections';
 const MAIL = ['smtp', 'imap'];
-const WITH_PASSWORD = [...MAIL, 'whatsapp'];
-const fromEnv = structuredClone({ smtp: config.smtp, imap: config.imap, notifications: config.notifications, whatsapp: config.whatsapp, ai: config.ai });
+const WITH_PASSWORD = [...MAIL, 'whatsapp', 'openwa'];
+const fromEnv = structuredClone({ smtp: config.smtp, imap: config.imap, notifications: config.notifications, whatsapp: config.whatsapp, openwa: config.openwa, ai: config.ai });
 
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const text = (value, max = 255) => String(value ?? '').trim().substring(0, max);
@@ -41,7 +41,8 @@ const load = async () => {
     const values = { ...fromEnv[section], ...saved[section] };
     if (WITH_PASSWORD.includes(section) && saved[section]) {
       try {
-        values.password = saved[section].password ? decrypt(saved[section].password) : '';
+        // A section that holds no password of its own, only the id of the linked phone, keeps the server's.
+        if ('password' in saved[section]) values.password = saved[section].password ? decrypt(saved[section].password) : '';
       } catch {
         // The key changed. Enter the password again in Settings.
         console.error(`The saved ${section.toUpperCase()} password cannot be decrypted. Enter it again in Settings > Connections.`);
@@ -74,6 +75,7 @@ const describe = async () => {
     smtp: view('smtp'),
     imap: view('imap'),
     whatsapp: view('whatsapp'),
+    openwa: view('openwa'),
     notifications: { ...config.notifications },
     ollama: { model: (await settings.getEdited('ollama_config'))?.model || config.ollama.model },
     ai: {
@@ -131,6 +133,27 @@ const whatsappSection = (input) => {
   return values;
 };
 
+// The owner's own OpenWA server. Its API key is kept like a password.
+const openwaSection = (input) => {
+  const url = text(input.url, 500).replace(/\/+$/, '');
+  if (!url) return null;
+  if (!validator.isURL(url, { protocols: ['http', 'https'], require_protocol: true, require_tld: false })) {
+    throw bad('Enter the address of your OpenWA server, such as http://openwa:2785');
+  }
+  // The session is made by "Connect WhatsApp". It belongs to one server.
+  const session = config.openwa.url === url ? config.openwa.session : '';
+  let password = typeof input.password === 'string' ? input.password.trim() : '';
+  if (!password && config.openwa.password) {
+    // Otherwise a stored key could be sent to somebody else's server.
+    if (config.openwa.url !== url) throw bad('Enter the API key again when you change the server address');
+    password = config.openwa.password;
+  }
+  if (!password) throw bad('API key is required');
+  const daily = Number(input.daily ?? 10);
+  if (!Number.isInteger(daily) || daily < 1 || daily > 50) throw bad('Messages per day must be between 1 and 50');
+  return { url, session, password: encrypt(password), message: text(input.message, 1000), auto: input.auto === true, daily };
+};
+
 const aiSection = (input) => {
   const provider = text(input.provider);
   if (provider && !Object.hasOwn(providers.PROVIDERS, provider)) throw bad('Unknown AI platform');
@@ -172,6 +195,7 @@ const save = async (section, input, userId) => {
         throw Object.assign(new Error('Set JWT_SECRET on the backend first. Passwords and keys are encrypted with it.'), { status: 503 });
       }
       if (section === 'ai') values = aiSection(input);
+      else if (section === 'openwa') values = openwaSection(input);
       else values = section === 'whatsapp' ? whatsappSection(input) : mailSection(section, input);
     } else if (section === 'notifications') {
       values = { email1: text(input.email1), email2: text(input.email2) };
@@ -195,4 +219,14 @@ const save = async (section, input, userId) => {
   return describe();
 };
 
-module.exports = { KEY, load, describe, save, listModels };
+// The session that "Connect WhatsApp" made on the OpenWA server.
+const rememberOpenwaSession = async (session) => {
+  await db.query(
+    `INSERT INTO settings (key, value, description, is_encrypted) VALUES ($1, $2::jsonb, 'Mail servers, alert addresses and AI platforms', true)
+     ON CONFLICT (key) DO UPDATE SET value = jsonb_set(settings.value, '{openwa}', COALESCE(settings.value->'openwa', '{}'::jsonb) || $3::jsonb), updated_at = NOW()`,
+    [KEY, JSON.stringify({ openwa: { session } }), JSON.stringify({ session })]
+  );
+  await load();
+};
+
+module.exports = { KEY, load, describe, save, listModels, rememberOpenwaSession };

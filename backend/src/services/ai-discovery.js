@@ -8,6 +8,13 @@ const LISTING = /(^|\.)(facebook|instagram|linkedin|twitter|x|youtube|tiktok|yel
 
 const text = (value, max = 255) => (typeof value === 'string' ? value.trim().substring(0, max) : '');
 
+// Digits and the usual signs only, and long enough to be a phone number.
+const phoneOf = (value) => {
+  const phone = text(value, 40);
+  const digits = phone.replace(/\D/g, '').length;
+  return digits >= 7 && digits <= 15 && !/[^\d\s()+.-]/.test(phone) ? phone : null;
+};
+
 const parseList = (answer) => {
   for (const candidate of [answer, answer.match(/\{[\s\S]*\}/)?.[0], answer.match(/\[[\s\S]*\]/)?.[0]]) {
     try {
@@ -42,10 +49,11 @@ Rules:
 - Prefer independent small and medium businesses over large chains.
 - Look on the website, especially its contact page, for a public business email address.
 - "email_source_url" is the exact page where the email address is shown. If you did not see an address, use null for both.
+- "phone" is the business's phone number as shown on its website or in your search results. If you did not see one, use null. Never guess one.
 - Fewer results are better than wrong ones.
 ${known.length > 0 ? `- Leave out these, we already have them: ${known.join(', ')}\n` : ''}
 Answer with this JSON and nothing else:
-{"businesses": [{"company_name": "", "website": "https://", "industry": "", "city": "", "country": "", "email": null, "email_source_url": null}]}`,
+{"businesses": [{"company_name": "", "website": "https://", "industry": "", "city": "", "country": "", "phone": null, "email": null, "email_source_url": null}]}`,
   });
 
   return parseList(answer).slice(0, count).map((item) => ({
@@ -55,6 +63,7 @@ Answer with this JSON and nothing else:
     location_city: text(item.city) || area,
     location_country: text(item.country) || null,
     source: 'ai_search',
+    phone: phoneOf(item.phone),
     email: text(item.email).toLowerCase(),
     email_source_url: text(item.email_source_url, 1000),
   })).filter((lead) => lead.company_name && hostOf(lead.website) && !LISTING.test(hostOf(lead.website)));

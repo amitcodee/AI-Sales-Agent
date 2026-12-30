@@ -3,7 +3,7 @@ const db = require('../config/database');
 
 const FIELDS = [
   'company_name', 'website', 'industry', 'location_country', 'location_city', 'location_full',
-  'company_size', 'business_type', 'source', 'source_url', 'tags', 'notes',
+  'company_size', 'business_type', 'source', 'source_url', 'tags', 'notes', 'phone',
 ];
 
 const invalid = (message) => Object.assign(new Error(message), { status: 400 });
@@ -39,6 +39,7 @@ const createLead = async (input, defaultSource) => {
 
   const data = {
     ...input, company_name: companyName, website, source: input.source || defaultSource, tags: input.tags || [],
+    phone: typeof input.phone === 'string' ? input.phone.trim().substring(0, 100) : null,
   };
   const { rows } = await db.query(
     `INSERT INTO leads (${FIELDS.join(', ')}) VALUES (${FIELDS.map((_, i) => `$${i + 1}`).join(', ')})

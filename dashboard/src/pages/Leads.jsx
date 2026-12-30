@@ -50,7 +50,7 @@ export default function Leads() {
       last = part.pagination.totalPages;
       part.leads.forEach(lead => all.set(lead.id, lead));
     }
-    const fields = ['company_name', 'website', 'industry', 'location_city', 'location_country', 'status', 'qualification_score', 'source', 'contact_count', 'created_at', 'notes'];
+    const fields = ['company_name', 'website', 'phone', 'industry', 'location_city', 'location_country', 'status', 'qualification_score', 'source', 'contact_count', 'created_at', 'notes'];
     await downloadCsv('leads.csv', fields.map(label), [...all.values()].map(lead => fields.map(f => lead[f] ?? '')));
     return all.size;
   };
@@ -135,6 +135,7 @@ export default function Leads() {
             <thead className="bg-gray-50 dark:bg-gray-700/50 text-left">
               <tr>
                 <th className="px-4 py-3 font-medium">Company</th>
+                <th className="px-4 py-3 font-medium">Phone</th>
                 <th className="px-4 py-3 font-medium">Industry</th>
                 <th className="px-4 py-3 font-medium">Location</th>
                 <th className="px-4 py-3 font-medium">Status</th>
@@ -145,9 +146,9 @@ export default function Leads() {
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">Loading...</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-400">Loading...</td></tr>
               ) : leads.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No leads found</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-400">No leads found</td></tr>
               ) : leads.map(lead => (
                 <tr key={lead.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                   <td className="px-4 py-3">
@@ -158,6 +159,7 @@ export default function Leads() {
                       </a>
                     )}
                   </td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">{lead.phone || '-'}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{lead.industry || '-'}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-300">
                     {[lead.location_city, lead.location_country].filter(Boolean).join(', ') || '-'}

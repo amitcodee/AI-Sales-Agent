@@ -126,7 +126,7 @@ router.put('/:id', authenticate, async (req, res, next) => {
     const fields = [
       'company_name', 'website', 'industry', 'location_country', 'location_city',
       'location_full', 'company_size', 'business_type', 'source', 'source_url',
-      'status', 'qualification_score', 'tags', 'notes'
+      'status', 'qualification_score', 'tags', 'notes', 'phone'
     ];
 
     if (req.body.website !== undefined) req.body.website = normalizeWebsite(req.body.website);

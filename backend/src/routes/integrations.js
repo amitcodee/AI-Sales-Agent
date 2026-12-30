@@ -5,6 +5,8 @@ const smtpService = require('../services/smtp');
 const imapService = require('../services/imap');
 const ollamaService = require('../services/ollama');
 const whatsapp = require('../services/whatsapp');
+const openwa = require('../services/openwa');
+const connections = require('../services/connections');
 
 const router = express.Router();
 
@@ -84,6 +86,36 @@ router.post('/test/whatsapp', authenticate, requireRole('admin'), async (_req, r
     next(err);
   }
 });
+
+// POST /api/integrations/test/openwa - Is the WhatsApp session of the OpenWA server connected?
+router.post('/test/openwa', authenticate, requireRole('admin'), async (_req, res, next) => {
+  try {
+    const session = await openwa.status();
+    res.json(session.ready
+      ? { success: true, message: `Connected${session.phone ? ` as ${session.phone}` : ''}` }
+      : { success: false, error: `OpenWA answers, but the WhatsApp session is "${session.status}". Open the OpenWA dashboard and scan the QR code with the phone` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Linking a phone to the OpenWA server: start, look (the dashboard asks every few seconds), code, unlink.
+const linking = {
+  'post /openwa/connect': () => openwa.connect(connections.rememberOpenwaSession),
+  'get /openwa/status': () => (openwa.isSet() ? openwa.link() : { ready: false, status: 'not_connected', phone: null, qr: null }),
+  'post /openwa/pairing-code': (req) => openwa.pairingCode(req.body?.phone),
+  'post /openwa/disconnect': () => openwa.disconnect(),
+};
+for (const [route, handler] of Object.entries(linking)) {
+  const [method, path] = route.split(' ');
+  router[method](path, authenticate, requireRole('admin'), async (req, res, next) => {
+    try {
+      res.json(await handler(req));
+    } catch (err) {
+      next(err);
+    }
+  });
+}
 
 // POST /api/integrations/test/smtp/send - Send test email
 router.post('/test/smtp/send', authenticate, requireRole('admin'), async (req, res, next) => {

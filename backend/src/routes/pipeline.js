@@ -24,6 +24,7 @@ post('/leads/:id/run', (req) => pipeline.advanceLead(req.params.id, { force: tru
 post('/leads/:id/qualify', (req) => pipeline.qualifyLead(req.params.id));
 post('/leads/:id/research', async (req) => ({ research: await pipeline.researchLead(req.params.id) }));
 post('/leads/:id/contacts', (req) => pipeline.discoverContacts(req.params.id));
+post('/leads/:id/whatsapp', (req) => pipeline.sendWhatsApp(req.params.id, req.user.id));
 post('/contacts/:id/verify', (req) => pipeline.verifyContact(req.params.id));
 post('/contacts/:id/draft', async (req) => ({
   message: await pipeline.draftEmail({ contactId: req.params.id, service: req.body?.service }),
@@ -57,6 +58,7 @@ const JOBS = {
   followups: pipeline.processFollowUps,
   inbox: pipeline.checkInbox,
   report: pipeline.sendDailyReport,
+  whatsapp: pipeline.processWhatsApp,
 };
 router.post('/jobs/:job', async (req, res, next) => {
   if (!Object.hasOwn(JOBS, req.params.job)) return res.status(404).json({ error: 'Unknown job' });

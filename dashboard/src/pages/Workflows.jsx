@@ -9,6 +9,7 @@ const jobs = [
   { file: '01', job: 'discovery', record: 'lead_discovery', name: 'Lead discovery', every: '6 AM', desc: 'Finds businesses by AI web search or OpenStreetMap, using the locations in Settings > Leads' },
   { file: '15', job: 'leads', record: 'lead_pipeline', name: 'Lead pipeline', every: '15 min', desc: 'Scores and researches new leads, finds contacts and drafts the first email' },
   { file: '08', job: 'send-queue', record: 'send_queue', name: 'Send queue', every: '10 min', desc: 'Sends approved emails during working hours' },
+  { job: 'whatsapp', record: 'whatsapp', name: 'WhatsApp to leads', every: '10 min', desc: 'Sends one WhatsApp message through OpenWA to a business that got the first email, if that is turned on in Settings > Connections' },
   { file: '09', job: 'followups', record: 'follow_ups', name: 'Follow-ups', every: 'Hourly', desc: 'Drafts follow-ups that are due' },
   { file: '10', job: 'inbox', record: 'inbox', name: 'Reply inbox', every: '5 min', desc: 'Fetches and classifies replies, and detects meetings' },
   { file: '17', job: 'report', record: 'daily_report', name: 'Daily report', every: '9 AM', desc: 'Emails a summary to the admins' },
@@ -50,7 +51,7 @@ export default function Workflows() {
           <div key={job.job} className="card p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex-1 min-w-[220px]">
               <p className="font-medium text-sm">{job.name} <span className="badge badge-blue ml-1">{job.every}</span></p>
-              <p className="text-xs text-gray-500">{job.desc} (workflow {job.file})</p>
+              <p className="text-xs text-gray-500">{job.desc}{job.file && ` (workflow ${job.file})`}</p>
               <p className={`text-xs mt-1 ${last?.status === 'failed' ? 'text-red-600' : 'text-gray-400'}`}>
                 {outcome(last)}{last && `, ${dateTime(last.started_at)}`}
               </p>

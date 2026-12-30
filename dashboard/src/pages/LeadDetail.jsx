@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Play, Search, Users, Star, Trash2 } from 'lucide-react';
+import { ArrowLeft, ExternalLink, MessageCircle, Play, Search, Users, Star, Trash2 } from 'lucide-react';
 import { useApi, useAction } from '../hooks/useApi';
 import api from '../utils/api';
 import ErrorBanner from '../components/ErrorBanner';
@@ -54,8 +54,10 @@ export default function LeadDetail() {
                 {website.hostname} <ExternalLink size={12} />
               </a>
             )}
+            {lead.phone && <a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="text-sm text-primary-600 block">{lead.phone}</a>}
             <p className="text-sm text-gray-500 mt-1">
-              {[lead.industry, lead.location_city, lead.location_country, `Score ${lead.qualification_score}`, `Source: ${lead.source}`].filter(Boolean).join(' · ')}
+              {[lead.industry, lead.location_city, lead.location_country, `Score ${lead.qualification_score}`, `Source: ${lead.source}`,
+                lead.whatsapp_status === 'sent' && `WhatsApp sent ${dateTime(lead.whatsapp_at)}`, lead.whatsapp_status === 'not_on_whatsapp' && 'Not on WhatsApp'].filter(Boolean).join(' · ')}
             </p>
           </div>
           <select className="input-field w-auto" aria-label="Status" value={lead.status} disabled={busy !== null}
@@ -80,6 +82,11 @@ export default function LeadDetail() {
           <button className="btn-secondary inline-flex items-center gap-2" disabled={busy !== null || !lead.website}
             onClick={() => act('contacts', `/pipeline/leads/${id}/contacts`, r => `${r.contacts.length} new contacts (${r.found} addresses found)`)}>
             <Users size={16} /> {busy === 'contacts' ? 'Searching...' : 'Find contacts'}
+          </button>
+          <button className="btn-secondary inline-flex items-center gap-2" disabled={busy !== null || !lead.phone || lead.whatsapp_status === 'sent'}
+            title={lead.phone ? 'Sends one message through your OpenWA server' : 'No phone number yet. Research collects it from the website'}
+            onClick={() => act('whatsapp', `/pipeline/leads/${id}/whatsapp`, r => (r.sent ? `WhatsApp message sent to ${r.to}` : r.reason))}>
+            <MessageCircle size={16} /> {busy === 'whatsapp' ? 'Sending...' : lead.whatsapp_status === 'sent' ? 'WhatsApp sent' : 'Send WhatsApp'}
           </button>
           {confirmDelete ? (
             <>

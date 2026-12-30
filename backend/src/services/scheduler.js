@@ -16,6 +16,7 @@ const RETRY = 60 * MINUTE;
 const JOBS = [
   { name: 'inbox', run: () => pipeline.checkInbox(), every: 5, ready: () => Boolean(config.imap.host) },
   { name: 'send_queue', run: () => pipeline.processSendQueue(), every: 10 },
+  { name: 'whatsapp', run: () => pipeline.processWhatsApp(), every: 10, ready: () => Boolean(config.openwa.url && config.openwa.auto) },
   { name: 'lead_pipeline', run: () => pipeline.runPipeline(), every: 15 },
   { name: 'follow_ups', run: () => pipeline.processFollowUps(), every: 60 },
   // Early, so the day's new leads have drafts before the sending hours open.

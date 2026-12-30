@@ -82,6 +82,15 @@ const config = {
     to: process.env.NOTIFY_WHATSAPP || '',
     contentSid: process.env.TWILIO_CONTENT_SID || '',
   },
+  // WhatsApp messages to leads through your own OpenWA server. `password` is its API key.
+  openwa: {
+    url: (process.env.OPENWA_URL || '').replace(/\/+$/, ''),
+    session: process.env.OPENWA_SESSION || '',
+    password: process.env.OPENWA_API_KEY || '',
+    message: '',
+    auto: false,
+    daily: 10,
+  },
   twilioUrl: process.env.TWILIO_API_URL || 'https://api.twilio.com',
   n8n: {
     baseUrl: process.env.N8N_BASE_URL || 'https://n8n.sukeerat.com',

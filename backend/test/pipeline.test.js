@@ -492,6 +492,136 @@ test('AI search gives every place every business category in turn', async () => 
   assert.notEqual(seen[0].split(':')[1], seen[1].split(':')[1], 'different categories in one run');
 });
 
+test('research finds the phone number of a business on its website', async () => {
+  const phoneOf = async (id) => (await t.call('GET', `/leads/${id}`)).body.lead.phone;
+  const research = async (page, lead = {}) => {
+    n++;
+    t.site.pages = { [`/shop${n}`]: page };
+    const { id } = (await t.call('POST', '/leads', { company_name: `Phone ${n}`, website: `${t.siteUrl}/shop${n}`, ...lead })).body.lead;
+    t.ai.replies.push({ summary: 'A shop.' });
+    assert.equal((await t.call('POST', `/pipeline/leads/${id}/research`)).status, 200);
+    return id;
+  };
+  // The linked number first, then written ones, the footer included. The same number once.
+  const linked = await research(`<title>Shop</title><p>Order 1234567890 of 2025-2026.</p><p>Call (512) 555-0142 today.</p>
+    <footer><a href="tel:+1-512-555-0177">Call us</a> or 512.555.0142</footer>`);
+  assert.equal(await phoneOf(linked), '+1-512-555-0177');
+  const { raw_data: found } = await t.one('SELECT raw_data FROM research WHERE lead_id = $1', [linked]);
+  assert.deepEqual(found.phones, ['+1-512-555-0177', '(512) 555-0142']);
+  // No number on the page: none is made up. A number that is already there stays.
+  assert.equal(await phoneOf(await research('<title>Shop</title><p>Order 1234567890, open 2025-2026.</p>')), null);
+  assert.equal(await phoneOf(await research('<title>Shop</title><p>Call 512-555-0142.</p>', { phone: '+1 737 555 0100' })), '+1 737 555 0100');
+});
+
+test('WhatsApp through OpenWA: one message per business, only to numbers on WhatsApp, and a slow automatic mode', async () => {
+  const config = require('../src/config/env');
+  const base = '/api/sessions/shop-1';
+  const connect = (extra = {}) => t.call('PUT', '/settings/connections/openwa', { url: t.siteUrl, password: 'owa_k1_test', ...extra });
+  const newLead = async (phone, status = 'contacted') => {
+    n++;
+    const { id } = (await t.call('POST', '/leads', { company_name: `Chat ${n}`, phone })).body.lead;
+    await t.db.query('UPDATE leads SET status = $1 WHERE id = $2', [status, id]);
+    return id;
+  };
+  const lead = (id) => get('leads', id);
+  const sends = () => t.site.hits.filter((url) => url === `${base}/messages/send-text`).length;
+  const job = async () => (await t.call('POST', '/pipeline/jobs/whatsapp')).body;
+  await t.db.query("UPDATE leads SET whatsapp_status = 'no_number' WHERE whatsapp_status IS NULL");
+
+  // Not set up: nothing is sent, and the settings refuse what cannot work.
+  const first = await newLead('(512) 555-0142');
+  assert.equal((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).status, 400);
+  assert.equal((await job()).skipped, 'OpenWA is not set up');
+  assert.equal((await connect({ url: 'openwa' })).status, 400);
+  assert.equal((await connect({ daily: 500 })).status, 400);
+  assert.equal((await connect({ password: '' })).status, 400);
+
+  const saved = await connect({ message: 'Hi {company}, an idea?' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.openwa.has_password, true);
+  assert.equal(saved.body.openwa.password, undefined);
+  try {
+    t.site.hits.length = 0;
+    t.site.pages = {
+      [base]: JSON.stringify({ status: 'ready', phone: '15550001111' }),
+      [`${base}/contacts/check/15125550142`]: JSON.stringify({ exists: true, whatsappId: '15125550142@c.us' }),
+      [`${base}/contacts/check/15125550199`]: JSON.stringify({ exists: false }),
+      [`${base}/messages/send-text`]: JSON.stringify({ messageId: 'm1', timestamp: 1 }),
+    };
+    // Linking the phone from Settings: the app makes its own session, starts it and shows the QR code.
+    assert.deepEqual((await t.call('GET', '/integrations/openwa/status')).body, { ready: false, status: 'not_connected', phone: null, qr: null });
+    assert.equal((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).status, 400);
+    Object.assign(t.site.pages, {
+      '/api/sessions?name=sales-agent': '[]',
+      '/api/sessions': JSON.stringify({ id: 'shop-1', status: 'created' }),
+      [base]: JSON.stringify({ status: 'qr_ready', phone: null }),
+      [`${base}/qr`]: JSON.stringify({ qrCode: 'data:image/png;base64,AAAA', status: 'qr_ready' }),
+      [`${base}/pairing-code`]: JSON.stringify({ pairingCode: 'ABCD1234', status: 'qr_ready' }),
+      [`${base}/logout`]: JSON.stringify({ status: 'disconnected' }),
+    });
+    assert.deepEqual((await t.call('POST', '/integrations/openwa/connect')).body,
+      { ready: false, status: 'qr_ready', phone: null, qr: 'data:image/png;base64,AAAA' });
+    assert.equal(config.openwa.session, 'shop-1');
+    assert.equal(config.openwa.password, 'owa_k1_test');
+    // Or a code to type on the phone. The number needs its country code.
+    assert.equal((await t.call('POST', '/integrations/openwa/pairing-code', { phone: '98765' })).status, 400);
+    assert.deepEqual((await t.call('POST', '/integrations/openwa/pairing-code', { phone: '+91 98765 43210' })).body, { code: 'ABCD1234' });
+    // Not linked yet: nothing is sent.
+    assert.equal((await t.call('POST', '/integrations/test/openwa')).body.success, false);
+    // Scanned. Saving the other settings again keeps the linked phone.
+    t.site.pages[base] = JSON.stringify({ status: 'ready', phone: '15550001111' });
+    assert.deepEqual((await t.call('GET', '/integrations/openwa/status')).body, { ready: true, status: 'ready', phone: '15550001111', qr: null });
+    await connect({ password: '', message: 'Hi {company}, an idea?' });
+    assert.equal(config.openwa.session, 'shop-1');
+    assert.equal((await t.call('POST', '/integrations/test/openwa')).body.success, true);
+
+    // By hand: sent once, a second time is refused.
+    assert.deepEqual((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).body, { sent: true, to: '+15125550142' });
+    assert.equal((await lead(first)).whatsapp_status, 'sent');
+    assert.equal((await t.call('POST', `/pipeline/leads/${first}/whatsapp`)).status, 409);
+    assert.equal(sends(), 1);
+    // A landline: asked once, never written to.
+    const landline = await newLead('512-555-0199');
+    assert.equal((await t.call('POST', `/pipeline/leads/${landline}/whatsapp`)).body.sent, false);
+    assert.equal((await lead(landline)).whatsapp_status, 'not_on_whatsapp');
+    // Asked not to be contacted, or no usable number.
+    assert.equal((await t.call('POST', `/pipeline/leads/${await newLead('(512) 555-0142', 'unsubscribed')}/whatsapp`)).status, 409);
+    assert.equal((await t.call('POST', `/pipeline/leads/${await newLead('555-01')}/whatsapp`)).status, 400);
+    assert.equal(sends(), 1);
+
+    // Automatic is off until it is turned on.
+    await t.db.query("UPDATE leads SET whatsapp_status = 'no_number' WHERE whatsapp_status IS NULL");
+    const waiting = [await newLead('512-555-0199'), await newLead('(512) 555-0142'), await newLead('(512) 555-0142')];
+    const notEmailed = await newLead('(512) 555-0142', 'researched');
+    assert.equal((await job()).skipped, 'automatic WhatsApp is turned off');
+    await connect({ message: 'Hi {company}, an idea?', auto: true, daily: 2 });
+    await setSetting('working_hours', { start: '00:00', end: '23:59', timezone: 'UTC', days: [0, 1, 2, 3, 4, 5, 6], holidays: [] });
+
+    // One message a run: the landline is skipped, the next business gets it, the third waits for the next run.
+    assert.deepEqual(await job(), { processed: 2, sent: 1, not_on_whatsapp: 1 });
+    assert.equal((await lead(waiting[1])).whatsapp_status, 'sent');
+    assert.equal((await lead(waiting[2])).whatsapp_status, null);
+    // The day's number is reached (one by hand, one by the job).
+    assert.match((await job()).skipped, /today's 2 WhatsApp messages are sent/);
+    assert.equal((await lead(notEmailed)).whatsapp_status, null);
+    assert.equal(sends(), 2);
+
+    // The phone is no longer linked: the job fails and says what to do, and nothing is sent.
+    await connect({ message: '', auto: true, daily: 10 });
+    t.site.pages[base] = JSON.stringify({ status: 'qr_ready' });
+    const failed = await t.call('POST', '/pipeline/jobs/whatsapp');
+    assert.equal(failed.status, 502);
+    assert.match(failed.body.error, /not connected \(qr_ready\)/);
+    assert.equal(sends(), 2);
+  } finally {
+    await connect({ url: '' });
+    await setSetting('working_hours', {});
+    await t.db.query("DELETE FROM workflow_executions WHERE workflow_name = 'whatsapp'");
+  }
+  assert.equal(config.openwa.url, '');
+  assert.equal(config.openwa.session, '');
+});
+
 test('the search adds places and kinds of business by itself when it finds too few', async () => {
   const aiDiscovery = require('../src/services/ai-discovery');
   const original = { search: aiDiscovery.search, suggest: aiDiscovery.suggest };

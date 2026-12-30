@@ -101,6 +101,22 @@ const findEmails = (text) => [...new Set((text.match(EMAIL_REGEX) || []).map((e)
   .filter((e) => !IGNORED_EMAIL.test(e));
 
 
+// A "tel:" link is certainly a phone number, so those come first. Then numbers written out anywhere on the
+// page, the header and footer included, where most businesses put theirs. The groups must be separated:
+// ten digits in a row are more often an order or tax number.
+const WRITTEN_PHONE = /(?<![\d.-])(?:\+?1[-.\s]?)?(?:\(\d{3}\)\s?|\d{3}[-.\s])\d{3}[-.\s]\d{4}(?!\d)/g;
+const findPhones = (page) => {
+  const linked = page.links.filter((href) => /^tel:/i.test(href)).map((href) => {
+    try { return decodeURIComponent(href.slice(4)).trim(); } catch { return ''; }
+  });
+  const seen = new Set();
+  return [...linked, ...(page.text.match(WRITTEN_PHONE) || [])].filter((phone) => {
+    const digits = phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+    if (digits.length < 7 || digits.length > 15 || /[^\d\s()+.-]/.test(phone) || seen.has(digits)) return false;
+    return seen.add(digits);
+  }).slice(0, 5);
+};
+
 class ScraperService {
   constructor() {
     this.userAgent = 'Mozilla/5.0 (compatible; SalesAgentBot/1.0)';
@@ -248,9 +264,7 @@ class ScraperService {
       metaTags: page.meta,
     };
 
-    // Extract phones
-    const phoneRegex = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
-    info.phones = [...new Set(info.bodyText.match(phoneRegex) || [])].slice(0, 5);
+    info.phones = findPhones(page);
 
     for (const href of page.links) {
       const network = href.match(/^https?:\/\/(?:[\w-]+\.)?(facebook|twitter|x|linkedin|instagram|youtube)\.com\//i)?.[1].toLowerCase();

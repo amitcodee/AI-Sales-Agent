@@ -10,6 +10,7 @@ const imap = require('./imap');
 const notifications = require('./notification');
 const discovery = require('./discovery');
 const aiDiscovery = require('./ai-discovery');
+const openwa = require('./openwa');
 const { createLeads } = require('./leads');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -156,6 +157,10 @@ const researchLead = async (leadId) => {
     social_media: site.socialLinks,
     raw_data: { title: site.title, description: site.description, phones: site.phones, has_contact_form: site.hasContactForm },
   });
+  // A number someone entered, or the AI search found, stays.
+  if (site.phones[0]) {
+    await db.query('UPDATE leads SET phone = $1 WHERE id = $2 AND phone IS NULL', [site.phones[0].substring(0, 100), leadId]);
+  }
   await db.query(
     `INSERT INTO research_evidence (research_id, evidence_type, title, content, source_url, is_confirmed)
      VALUES ($1, 'page_content', $2, $3, $4, true)`,
@@ -540,6 +545,65 @@ const sendMessage = async (messageId, userId = null) => {
   await logActivity('email_sent', 'message', messageId, { to: message.to_email, type: message.email_type }, userId);
   return { success: true, messageId: sent.messageId, response: sent.response };
 };
+
+// ---------------------------------------------------------------- WhatsApp (OpenWA)
+
+// One message per business, ever. A number that is not on WhatsApp is remembered, so it is not asked again.
+const sendWhatsApp = async (leadId, userId = null) => {
+  const lead = await getRow('leads', leadId, 'Lead');
+  if (lead.status === 'unsubscribed') throw fail(409, 'This business asked not to be contacted');
+  if (lead.whatsapp_status === 'sent') throw fail(409, 'A WhatsApp message was already sent to this business');
+  const number = openwa.numberOf(lead.phone);
+  if (!number) throw fail(400, 'This lead has no phone number that can be used for WhatsApp');
+  const mark = (status) => db.query('UPDATE leads SET whatsapp_status = $1, whatsapp_at = NOW() WHERE id = $2', [status, leadId]);
+
+  const found = await openwa.check(number);
+  if (!found.exists) {
+    await mark('not_on_whatsapp');
+    return { sent: false, reason: `+${number} is not on WhatsApp` };
+  }
+  await openwa.sendText(found.chatId, openwa.messageFor(lead));
+  await mark('sent');
+  await logActivity('whatsapp_sent', 'lead', leadId, { to: `+${number}` }, userId);
+  return { sent: true, to: `+${number}` };
+};
+
+// Runs every ten minutes and sends at most one message, so a day's messages are spread out.
+// Only businesses that already got the first email, in the sending hours, up to the daily number in Settings.
+const processWhatsApp = () => runJob('whatsapp', async () => {
+  if (!openwa.isSet()) return { processed: 0, skipped: 'OpenWA is not set up' };
+  if (!config.openwa.auto) return { processed: 0, skipped: 'automatic WhatsApp is turned off' };
+  const window = await settings.getSendWindow();
+  if (!window.open) return { processed: 0, skipped: window.reason };
+  const { rows: [{ today }] } = await db.query(
+    "SELECT COUNT(*)::int AS today FROM leads WHERE whatsapp_status = 'sent' AND whatsapp_at > NOW() - INTERVAL '24 hours'"
+  );
+  if (today >= config.openwa.daily) return { processed: 0, skipped: `today's ${config.openwa.daily} WhatsApp messages are sent` };
+  const session = await openwa.status();
+  if (!session.ready) throw fail(502, `The WhatsApp session is not connected (${session.status}). Open the OpenWA dashboard and link the phone again`);
+
+  const { rows } = await db.query(
+    `SELECT id, company_name FROM leads
+     WHERE status = 'contacted' AND phone IS NOT NULL AND whatsapp_status IS NULL
+     ORDER BY updated_at LIMIT 5`
+  );
+  const result = { processed: 0, sent: 0, not_on_whatsapp: 0 };
+  for (const lead of rows) {
+    result.processed++;
+    let outcome;
+    try {
+      outcome = await sendWhatsApp(lead.id);
+    } catch (err) {
+      // A number that cannot be used is skipped for good. Anything else stops the run and is reported.
+      if (err.status !== 400) throw err;
+      await db.query("UPDATE leads SET whatsapp_status = 'no_number', whatsapp_at = NOW() WHERE id = $1", [lead.id]);
+      continue;
+    }
+    if (outcome.sent) { result.sent++; break; }
+    result.not_on_whatsapp++;
+  }
+  return result;
+});
 
 const processSendQueue = () => runJob('send_queue', async () => {
   const window = await settings.getSendWindow();
@@ -1044,4 +1108,5 @@ module.exports = {
   getAutomatic, setAutomatic, draftEmail, approveMessage, approveCampaign, rejectMessage, cancelFollowUps, sendMessage, processSendQueue, processFollowUps,
   ingestReply, applyClassification, classifyReply, detectMeeting, checkInbox, updateMeeting,
   advanceLead, runPipeline, discoverLeads, sendDailyReport, reportWorkflowFailure, logActivity,
+  sendWhatsApp, processWhatsApp,
 };
