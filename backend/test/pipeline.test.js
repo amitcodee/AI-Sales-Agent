@@ -677,6 +677,12 @@ test('a draft that talks about the reader as "they" is written again', async () 
   t.ai.replies.push({ subject: 'Re: S', body: 'Short note.' });
   await ollama.generateFollowUp({ companyName: 'X', originalSubject: 'S', followUpNumber: 3 });
   assert.match(t.ai.prompts.at(-1), /This is the last email/);
+  // Each follow-up asks for less, and one that repeats its instruction or uses filler is written again.
+  t.ai.replies.push({ subject: 'Re: S', body: 'Hello,\n\nHere is a new reason: a modern site helps.' }, { subject: 'Re: S', body: 'Hello,\n\nI wrote to you about your website.' });
+  const second = await ollama.generateFollowUp({ companyName: 'X', originalSubject: 'S', followUpNumber: 2, industry: 'Bakery' });
+  assert.equal(second.body, 'Hello,\n\nI wrote to you about your website.');
+  assert.match(t.ai.prompts.at(-1), /single word "yes"/);
+  assert.match(t.ai.prompts.at(-1), /Their Industry: Bakery/);
   // A sign-off on the same line as the text would otherwise keep the draft out of automatic sending.
   t.ai.replies.push({ subject: 'Your bakery website', body: 'Hello,\n\nYou bake to order. May I send two ideas by email? Best, [Your Name]' });
   assert.equal((await ollama.generateColdEmail({ companyName: 'X' })).body, 'Hello,\n\nYou bake to order. May I send two ideas by email?');

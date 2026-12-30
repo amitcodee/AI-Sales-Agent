@@ -288,6 +288,7 @@ const draftEmail = async ({ contactId, campaignId, emailType = 'initial', servic
     email = await ollama.generateFollowUp({
       contactName: contact.full_name,
       companyName: lead.company_name,
+      industry: lead.industry,
       originalSubject: rows[0].subject,
       previousEmailSummary: last.body.substring(0, 500),
       serviceOffered: offered,

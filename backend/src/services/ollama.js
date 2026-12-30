@@ -63,18 +63,20 @@ const shortSubject = (subject, max = 70) => {
 
 // What gets a cold email deleted: talking about the reader as "they", admitting there is nothing to say,
 // and subjects that read like an advert.
-const WEAK_BODY = /\btheir (website|site|homepage|business|company|market)\b|\bthey (could|offer|emphasi[sz]e|speciali[sz]e|provide)\b|did(n.t| not) find any|hope (this|you)/i;
+// Also follow-up filler, and "Here's a new reason:", which repeats the instruction instead of following it.
+const WEAK_BODY = /\btheir (website|site|homepage|business|company|market)\b|\bthey (could|offer|emphasi[sz]e|speciali[sz]e|provide)\b|did(n.t| not) find any|hope (this|you)|\b(new|another) reason\b|\b(circle|circling) back\b|\btouch(ing)? base\b|\bjust (following up|checking in)\b/i;
 const WEAK_SUBJECT = /\b(enhance|elevate|boost|discover|unlock|transform|opportunit|revolutioni[sz]e|skyrocket|let.s|we noticed|we.d like)\b/i;
 const isWeak = (email) => WEAK_BODY.test(email.body) || WEAK_SUBJECT.test(email.subject);
 
 // No company name in Settings: the sender is one person.
 const FREELANCER = 'None. I am a freelancer who works alone. Write as "I" and "my", never "we", "our team" or "our company", and do not name or invent a company';
 
-// Each follow-up says something the earlier emails did not.
+// Each follow-up says something the earlier emails did not, and asks for less than the one before:
+// ideas by email, then a one-word reply, then nothing at all.
 const FOLLOW_UP_ANGLES = [
-  'Give one new, practical reason why the service matters for a business like theirs. Then ask whether you may send two or three ideas for their website by email.',
-  'Take a different angle from the previous email: pick one other thing from "Our Service" and say in one sentence what it would do for them. Say that a one-word reply is enough.',
-  'This is the last email. Say so in a friendly way, with no pressure and no guilt, and that they are welcome to reply whenever the timing is better. Under 50 words.',
+  'Then one sentence on how people look for a business in their industry today, for example on a phone or with a search for one "near me", and one sentence on what that means for their website. Do not announce it with words like "a new reason". Last sentence: ask whether you may send two or three ideas for their website by email, with no obligation.',
+  'Then make the offer smaller than before: offer to send only the one change you would make first on their website, in a few lines, with no obligation. Pick one thing from "Our Service" that the previous email did not talk about. Last sentence: say that replying with the single word "yes" is enough.',
+  'This is the last email. Say so in a friendly way, with no pressure and no guilt, and that they are welcome to reply whenever the timing is better. Do not ask a question. Under 50 words.',
 ];
 
 const parseEmail = (text) => {
@@ -245,8 +247,10 @@ How to write it:
 - First sentence: one specific thing they do, taken from "About them", said to them directly
 - ${data.problems?.length ? 'Then the measured problems above, in plain words, and what they mean for people looking for a business like theirs. They are the only faults you may mention' : 'We found no fault with their website. Do not say or hint that anything on it is missing, slow, outdated or not mobile-friendly, and do not say that you looked for problems. Give one concrete idea for how their website could bring in more enquiries'}
 - Then one sentence on what we do
-- Last sentence: one short question that a yes or no answers, asking whether you may send two or three ideas for their website by email
+- Last sentence: one short question that a yes or no answers, asking whether you may send two or three ideas for their website by email, with no obligation
+- Ask for nothing else: no call, no meeting, no link to click
 - Body between 50 and 90 words, short sentences, everyday words, no bullet points
+- Two or three short paragraphs with an empty line between them, and the question in a paragraph of its own
 - No generic AI language like "I hope this finds you well"
 - No made-up facts, numbers, clients or results
 - No exclamation marks
@@ -266,27 +270,33 @@ Respond ONLY with valid JSON.`;
 
   async generateFollowUp(data) {
     const followUpNumber = data.followUpNumber || 1;
-    const prompt = `Write follow-up email #${followUpNumber} for a cold outreach campaign.
+    const prompt = `Write follow-up email #${followUpNumber} to the owner of a local business who has not answered our earlier email.
 
-Original Subject: ${data.originalSubject}
+THE READER. Write to them as "you" and "your". Never call them "they" or "their".
 Recipient: ${data.contactName || 'Name unknown, so greet with just "Hello,"'}
 Company: ${data.companyName}
-Previous Email Summary: ${data.previousEmailSummary || 'Initial outreach about our services'}
+Their Industry: ${data.industry || 'Unknown'}
+
+US, the sender.
 Our Service: ${data.serviceOffered || 'Web development and digital services'}
 Our Company: ${data.ourCompany || FREELANCER}
+
+Original Subject: ${data.originalSubject}
+Previous Email: ${data.previousEmailSummary || 'Initial outreach about our services'}
 Days Since Last Email: ${data.daysSinceLast || 3}
 
-Requirements:
-- Write to the reader as "you" and "your", never "they" or "their"
-- Reference the previous email in a few words, without repeating it
+How to write it:
+- First sentence: say in a few plain words that you wrote to them before about their website. Do not repeat that email and do not praise them
 - ${FOLLOW_UP_ANGLES[Math.min(followUpNumber, FOLLOW_UP_ANGLES.length) - 1]}
+- Ask for nothing else: no call, no meeting, no link to click
 - No made-up facts, numbers, clients or results
 - Do not claim any problem with their website that the previous email does not mention
-- Shorter than the original email
 - Keep the same thread (use "Re: " prefix on subject)
-- Maintain professional but warm tone
-- End with a simple question or CTA
+- Friendly and plain, the way one small business writes to another
+- No generic AI language like "I hope this finds you well" or "just following up"
+- No exclamation marks
 - Under 70 words for body, short sentences, everyday words
+- Two short paragraphs with an empty line between them
 - No placeholders in square brackets
 - Do not write a sign-off or signature, one is added automatically
 
@@ -298,7 +308,7 @@ Respond in this JSON format:
 
 Respond ONLY with valid JSON.`;
 
-    return this.generateEmail(prompt, 'You are a professional B2B sales copywriter. Write brief, value-adding follow-ups. Output valid JSON only.');
+    return this.generateEmail(prompt, 'You write short, plain emails from one small business to another. You speak to the reader directly and never invent business details. Output valid JSON only.');
   }
 
   async classifyReply(replyText, originalContext) {

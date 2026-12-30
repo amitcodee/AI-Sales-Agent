@@ -1,9 +1,18 @@
 # CHANGELOG - AI Sales Agent
 
+## 2026-12-30 - Follow-ups that ask for less each time
+
+### Changed
+- Follow-ups were written with a weaker instruction than the first email and came out as filler: "I hope this message finds you well", "Here's a new reason:", praise for the reader. They now get the same rules as the first email and know the reader's industry
+- Each email in the sequence asks for less than the one before. The first and the day 3 email offer two or three ideas by email, the day 7 email offers only the one change to make first and a reply with the single word "yes", and the last email asks nothing
+- No email asks for a call, a meeting or a click. The text comes in short paragraphs with the question in a paragraph of its own
+- A draft with follow-up filler ("just following up", "touch base", "a new reason") is written again
+
 ## 2026-12-29 - Sends every hour
 
 ### Changed
 - Emails go out in a round every hour of the sending hours, not in three rounds a day. With three rounds, once a round's share was out nothing more was sent for up to three hours. With 9:00 to 18:00 and 45 a day, that is now 5 an hour. An hour that was missed is caught up in the next one
+
 ### Fixed
 - In automatic mode some drafts still waited for approval. The AI ended them with "Best, [Your Name]" on the same line as the text, and only a sign-off on a line of its own was removed. Both are removed now, so these drafts go out without anyone approving them
 
