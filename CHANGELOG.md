@@ -5,7 +5,8 @@
 ### Added
 - A lead has a phone number. Research takes it from the business's website: a "tel:" link first, then a number written anywhere on the page, the header and footer included. The AI web search reports the number it saw too. It is shown on the lead page and in the leads list, and is in the CSV export. Leads that were already researched get their number on upgrade
 - Settings > Connections has "WhatsApp to leads (OpenWA)": the address and API key of your own [OpenWA](https://github.com/rmyndharis/OpenWA) server and the message text
-- "Connect WhatsApp" there links the phone without leaving the dashboard: it shows the QR code to scan, or gives a code to type on the phone for a phone number. It shows the connected number afterwards, and "Disconnect" unlinks it. The address and key can also come from `OPENWA_URL` and `OPENWA_API_KEY`, and then only the button is needed
+- "Connect WhatsApp" there links the phone without leaving the dashboard: it shows the QR code to scan, or gives a code to type on the phone for a phone number. It shows the connected number afterwards, and "Disconnect" unlinks it
+- The dashboard asks for no server address and no API key. Whoever runs the server sets `OPENWA_URL` and `OPENWA_API_KEY` on the backend once; a user only scans the QR code and chooses the message, the number per day and automatic sending
 - A lead page has "Send WhatsApp". It asks OpenWA whether the number is on WhatsApp and sends one message. A business gets one WhatsApp message, ever, and none after it asked not to be contacted. A number that is not on WhatsApp is remembered and not asked again
 - "Send automatically after the first email" is off by default. With it on, a job sends at most one message every ten minutes, in the sending hours, up to the number per day in Settings (10 by default, 50 at most). If the phone is no longer linked, the job fails with an alert and says to scan the QR code again
 

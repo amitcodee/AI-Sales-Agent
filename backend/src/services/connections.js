@@ -134,7 +134,15 @@ const whatsappSection = (input) => {
 };
 
 // The owner's own OpenWA server. Its API key is kept like a password.
-const openwaSection = (input) => {
+const openwaSection = (input, saved = {}) => {
+  const daily = Number(input.daily ?? 10);
+  if (!Number.isInteger(daily) || daily < 1 || daily > 50) throw bad('Messages per day must be between 1 and 50');
+  const options = { message: text(input.message, 1000), auto: input.auto === true, daily };
+  // The dashboard sends no address or key: those belong to whoever runs the server. Only the options change.
+  if (input.url === undefined) {
+    if (!config.openwa.url || !config.openwa.password) throw bad('WhatsApp is not switched on for this server yet');
+    return { ...saved, ...options };
+  }
   const url = text(input.url, 500).replace(/\/+$/, '');
   if (!url) return null;
   if (!validator.isURL(url, { protocols: ['http', 'https'], require_protocol: true, require_tld: false })) {
@@ -149,9 +157,7 @@ const openwaSection = (input) => {
     password = config.openwa.password;
   }
   if (!password) throw bad('API key is required');
-  const daily = Number(input.daily ?? 10);
-  if (!Number.isInteger(daily) || daily < 1 || daily > 50) throw bad('Messages per day must be between 1 and 50');
-  return { url, session, password: encrypt(password), message: text(input.message, 1000), auto: input.auto === true, daily };
+  return { url, session, password: encrypt(password), ...options };
 };
 
 const aiSection = (input) => {
@@ -195,7 +201,7 @@ const save = async (section, input, userId) => {
         throw Object.assign(new Error('Set JWT_SECRET on the backend first. Passwords and keys are encrypted with it.'), { status: 503 });
       }
       if (section === 'ai') values = aiSection(input);
-      else if (section === 'openwa') values = openwaSection(input);
+      else if (section === 'openwa') values = openwaSection(input, (await readSaved()).openwa);
       else values = section === 'whatsapp' ? whatsappSection(input) : mailSection(section, input);
     } else if (section === 'notifications') {
       values = { email1: text(input.email1), email2: text(input.email2) };

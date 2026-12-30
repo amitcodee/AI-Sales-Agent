@@ -535,12 +535,18 @@ test('WhatsApp through OpenWA: one message per business, only to numbers on What
   assert.equal((await connect({ url: 'openwa' })).status, 400);
   assert.equal((await connect({ daily: 500 })).status, 400);
   assert.equal((await connect({ password: '' })).status, 400);
+  assert.equal((await t.call('PUT', '/settings/connections/openwa', { daily: 7 })).status, 400);
 
   const saved = await connect({ message: 'Hi {company}, an idea?' });
   assert.equal(saved.status, 200);
   assert.equal(saved.body.openwa.has_password, true);
   assert.equal(saved.body.openwa.password, undefined);
   try {
+    // The dashboard sends only the options: the address and the key of the server stay.
+    const options = await t.call('PUT', '/settings/connections/openwa', { message: 'Hi {company}, an idea?', daily: 7 });
+    assert.equal(options.status, 200);
+    assert.deepEqual([options.body.openwa.url, options.body.openwa.has_password, options.body.openwa.daily], [t.siteUrl, true, 7]);
+    assert.equal(config.openwa.password, 'owa_k1_test');
     t.site.hits.length = 0;
     t.site.pages = {
       [base]: JSON.stringify({ status: 'ready', phone: '15550001111' }),
