@@ -1,66 +1,68 @@
 {
   "name": "17 - Daily Performance Report",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }]
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
         }
       },
       "id": "schedule",
       "name": "Daily at 9 AM",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 300]
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT (SELECT COUNT(*) FROM leads WHERE created_at >= CURRENT_DATE - 1) AS new_leads_yesterday, (SELECT COUNT(*) FROM leads) AS total_leads, (SELECT COUNT(*) FROM email_messages WHERE sent_at >= CURRENT_DATE - 1 AND status = 'sent') AS emails_sent_yesterday, (SELECT COUNT(*) FROM replies WHERE received_at >= CURRENT_DATE - 1) AS replies_yesterday, (SELECT COUNT(*) FROM replies WHERE received_at >= CURRENT_DATE - 1 AND sentiment = 'positive') AS positive_replies_yesterday, (SELECT COUNT(*) FROM meetings WHERE created_at >= CURRENT_DATE - 1) AS meetings_yesterday, (SELECT COUNT(*) FROM contacts WHERE status = 'verified') AS verified_contacts, (SELECT COUNT(*) FROM email_campaigns WHERE status = 'sent') AS active_campaigns, (SELECT COUNT(*) FROM follow_up_schedules WHERE status = 'scheduled') AS pending_followups",
-        "options": {}
+        "method": "POST",
+        "url": "http://ai-sales-backend:3001/api/webhooks/daily-report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "get-stats",
-      "name": "Get Daily Stats",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const s = $input.first().json;\nconst report = `AI Sales Agent - Daily Performance Report\n${'='.repeat(50)}\nDate: ${new Date().toLocaleDateString()}\n\nYESTERDAY'S ACTIVITY:\n- New Leads: ${s.new_leads_yesterday}\n- Emails Sent: ${s.emails_sent_yesterday}\n- Replies Received: ${s.replies_yesterday}\n- Positive Replies: ${s.positive_replies_yesterday}\n- Meetings Detected: ${s.meetings_yesterday}\n\nOVERALL PIPELINE:\n- Total Leads: ${s.total_leads}\n- Verified Contacts: ${s.verified_contacts}\n- Active Campaigns: ${s.active_campaigns}\n- Pending Follow-ups: ${s.pending_followups}\n\n---\nAI Sales Agent Dashboard`;\n\nreturn [{ json: { subject: `Daily Report - ${new Date().toLocaleDateString()}`, body: report } }];"
-      },
-      "id": "format",
-      "name": "Format Report",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "fromEmail": "={{$env.SMTP_FROM_EMAIL}}",
-        "toEmail": "={{$env.NOTIFY_EMAIL_1}},={{$env.NOTIFY_EMAIL_2}}",
-        "subject": "=[Sales Agent] {{$json.subject}}",
-        "text": "={{$json.body}}",
-        "options": {}
-      },
-      "id": "send",
-      "name": "Send Report",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [880, 300],
-      "credentials": {
-        "smtp": { "id": "SMTP_CREDENTIAL_ID", "name": "Sales Agent SMTP" }
-      }
+      "id": "call-backend",
+      "name": "Call Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Daily at 9 AM": { "main": [[{ "node": "Get Daily Stats", "type": "main", "index": 0 }]] },
-    "Get Daily Stats": { "main": [[{ "node": "Format Report", "type": "main", "index": 0 }]] },
-    "Format Report": { "main": [[{ "node": "Send Report", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "tags": [{ "name": "sales-agent" }]
+    "Daily at 9 AM": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

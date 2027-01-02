@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
+const pipeline = require('../services/pipeline');
 
 const router = express.Router();
 
@@ -9,8 +10,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, status, lead_id, contact_id } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -128,24 +129,7 @@ router.put('/:id/approve', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid campaign ID' });
     }
 
-    const result = await db.query(
-      `UPDATE email_campaigns SET status = 'approved', approved_by = $1, approved_at = NOW()
-       WHERE id = $2 AND status IN ('draft', 'pending_approval') RETURNING *`,
-      [req.user.id, req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(400).json({ error: 'Campaign not found or not in approvable state' });
-    }
-
-    // Also approve pending messages
-    await db.query(
-      `UPDATE email_messages SET status = 'approved'
-       WHERE campaign_id = $1 AND status IN ('draft', 'pending_approval')`,
-      [req.params.id]
-    );
-
-    res.json({ campaign: result.rows[0] });
+    res.json({ campaign: await pipeline.approveCampaign(req.params.id, req.user.id) });
   } catch (err) {
     next(err);
   }
@@ -160,7 +144,7 @@ router.put('/:id/cancel', authenticate, async (req, res, next) => {
 
     const result = await db.query(
       `UPDATE email_campaigns SET status = 'cancelled'
-       WHERE id = $1 AND status NOT IN ('sent', 'replied', 'cancelled') RETURNING *`,
+       WHERE id = $1 AND status NOT IN ('replied', 'bounced', 'cancelled') RETURNING *`,
       [req.params.id]
     );
 
@@ -168,12 +152,7 @@ router.put('/:id/cancel', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Campaign not found or cannot be cancelled' });
     }
 
-    // Cancel pending follow-ups
-    await db.query(
-      `UPDATE follow_up_schedules SET status = 'cancelled', cancel_reason = 'campaign_cancelled'
-       WHERE campaign_id = $1 AND status = 'scheduled'`,
-      [req.params.id]
-    );
+    await pipeline.cancelFollowUps(req.params.id, 'campaign_cancelled');
 
     res.json({ campaign: result.rows[0] });
   } catch (err) {
@@ -181,18 +160,20 @@ router.put('/:id/cancel', authenticate, async (req, res, next) => {
   }
 });
 
-// GET /api/campaigns/approval-queue - Get pending approval campaigns
-router.get('/queue/approval', authenticate, async (req, res, next) => {
+// GET /api/campaigns/queue/approval - Emails awaiting approval (first emails and follow-ups),
+// plus campaigns that have no email yet
+router.get('/queue/approval', authenticate, async (_req, res, next) => {
   try {
     const result = await db.query(
-      `SELECT ec.*, c.email AS contact_email, c.full_name AS contact_name,
-              l.company_name, em.subject, em.body
+      `SELECT ec.*, c.email AS contact_email, c.full_name AS contact_name, l.company_name,
+              em.id AS message_id, em.email_type, em.subject, em.body, em.created_at AS drafted_at
        FROM email_campaigns ec
        LEFT JOIN contacts c ON ec.contact_id = c.id
        LEFT JOIN leads l ON ec.lead_id = l.id
-       LEFT JOIN email_messages em ON em.campaign_id = ec.id AND em.email_type = 'initial'
-       WHERE ec.status IN ('draft', 'pending_approval')
-       ORDER BY ec.created_at DESC`
+       LEFT JOIN email_messages em ON em.campaign_id = ec.id AND em.status IN ('draft', 'pending_approval')
+       WHERE em.id IS NOT NULL
+          OR (ec.status = 'draft' AND NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.campaign_id = ec.id))
+       ORDER BY COALESCE(em.created_at, ec.created_at) DESC`
     );
 
     res.json({ campaigns: result.rows });

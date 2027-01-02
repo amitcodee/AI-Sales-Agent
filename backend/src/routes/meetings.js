@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
+const pipeline = require('../services/pipeline');
 
 const router = express.Router();
 
@@ -9,8 +10,8 @@ const router = express.Router();
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { page = 1, limit = 25, status } = req.query;
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -75,13 +76,17 @@ router.post('/', authenticate, async (req, res, next) => {
             company_name, proposed_dates, confirmed_date, time_zone, meeting_type,
             meeting_link, location, notes, status, detection_evidence } = req.body;
 
+    if (meeting_link && !/^https?:\/\//i.test(String(meeting_link))) {
+      return res.status(400).json({ error: 'meeting_link must be an http(s) URL' });
+    }
+
     const result = await db.query(
       `INSERT INTO meetings (reply_id, contact_id, lead_id, campaign_id, contact_name, contact_email,
         company_name, proposed_dates, confirmed_date, time_zone, meeting_type, meeting_link,
         location, notes, status, detection_evidence)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
       [reply_id, contact_id, lead_id, campaign_id, contact_name, contact_email,
-       company_name, proposed_dates || [], confirmed_date, time_zone, meeting_type,
+       company_name, JSON.stringify(proposed_dates || []), confirmed_date, time_zone, meeting_type,
        meeting_link, location, notes, status || 'detected', detection_evidence]
     );
 
@@ -106,34 +111,7 @@ router.put('/:id', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid meeting ID' });
     }
 
-    const fields = ['confirmed_date', 'time_zone', 'meeting_type', 'meeting_link',
-                     'location', 'notes', 'status', 'calendar_event_id'];
-    const updates = [];
-    const values = [];
-    let idx = 1;
-
-    for (const field of fields) {
-      if (req.body[field] !== undefined) {
-        updates.push(`${field} = $${idx++}`);
-        values.push(req.body[field]);
-      }
-    }
-
-    if (updates.length === 0) {
-      return res.status(400).json({ error: 'No fields to update' });
-    }
-
-    values.push(req.params.id);
-    const result = await db.query(
-      `UPDATE meetings SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
-      values
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Meeting not found' });
-    }
-
-    res.json({ meeting: result.rows[0] });
+    res.json({ meeting: await pipeline.updateMeeting(req.params.id, req.body) });
   } catch (err) {
     next(err);
   }

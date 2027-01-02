@@ -1,137 +1,74 @@
 {
   "name": "04 - Email Discovery",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "discover-emails",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "discover-emails"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-discover-emails"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT * FROM leads WHERE id = '{{$json.body.lead_id}}' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-lead",
-      "name": "Get Lead",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const lead = $input.first().json;\n\nif (!lead || !lead.id || !lead.website) {\n  throw new Error('Lead not found or has no website: ' + JSON.stringify({ id: lead?.id, website: lead?.website }));\n}\n\n// Normalise base URL\nlet base = lead.website.trim();\nif (!base.startsWith('http')) base = 'https://' + base;\nbase = base.replace(/\\/$/, '');\n\n// Pages most likely to contain contact info\nconst pagePaths = ['/contact', '/contact-us', '/about', '/about-us', '/team', '/reach-us'];\nconst urls = [base, ...pagePaths.map(p => base + p)];\n\nreturn urls.map(url => ({ json: { url, lead_id: lead.id, company_name: lead.company_name, base_url: base } }));"
-      },
-      "id": "build-urls",
-      "name": "Build Page URLs",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$json.url}}",
-        "options": {
-          "timeout": 10000,
-          "redirect": { "redirect": { "followRedirects": true } },
-          "response": { "response": { "fullResponse": false } }
-        }
-      },
-      "id": "fetch-page",
-      "name": "Fetch Page",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [880, 300],
-      "continueOnFail": true
-    },
-    {
-      "parameters": {
-        "jsCode": "const items = $input.all();\nconst allEmails = new Set();\nconst lead_id = items[0]?.json?.lead_id || $node['Build Page URLs'].json?.lead_id;\nconst company_name = items[0]?.json?.company_name || '';\n\n// Email regex — standard RFC-ish pattern\nconst emailRegex = /[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}/g;\n\n// Common disposable / unwanted domains to filter out\nconst skipDomains = ['example.com', 'sentry.io', 'w3.org', 'schema.org', 'google.com', 'facebook.com', 'twitter.com', 'wix.com', 'wordpress.com'];\n\nfor (const item of items) {\n  const html = typeof item.json === 'string' ? item.json : (item.json?.body || item.json?.data || '');\n  if (!html || typeof html !== 'string') continue;\n\n  // Strip script/style blocks before matching\n  const stripped = html\n    .replace(/<script[^>]*>[\\s\\S]*?<\\/script>/gi, ' ')\n    .replace(/<style[^>]*>[\\s\\S]*?<\\/style>/gi, ' ');\n\n  const found = stripped.match(emailRegex) || [];\n  for (const email of found) {\n    const lower = email.toLowerCase();\n    const domain = lower.split('@')[1] || '';\n    if (skipDomains.some(d => domain.includes(d))) continue;\n    if (domain.length < 4) continue;\n    allEmails.add(lower);\n  }\n}\n\nif (allEmails.size === 0) {\n  return [{ json: { _empty: true, lead_id, company_name, message: 'No emails found' } }];\n}\n\nreturn Array.from(allEmails).map(email => ({\n  json: {\n    lead_id,\n    company_name,\n    email,\n    source: 'website_scrape',\n    full_name: null\n  }\n}));"
-      },
-      "id": "extract-emails",
-      "name": "Extract Emails via Regex",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "conditions": [
-            {
-              "id": "not-empty",
-              "leftValue": "={{ $json._empty }}",
-              "rightValue": true,
-              "operator": { "type": "boolean", "operation": "notEqual" }
-            }
-          ]
-        }
-      },
-      "id": "filter-empty",
-      "name": "Filter Empty",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/contacts",
+        "method": "POST",
+        "url": "http://ai-sales-backend:3001/api/webhooks/discover-contacts",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "save-contact",
-      "name": "Save Contact",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1540, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('04_email_discovery', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1760, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Lead", "type": "main", "index": 0 }]] },
-    "Get Lead": { "main": [[{ "node": "Build Page URLs", "type": "main", "index": 0 }]] },
-    "Build Page URLs": { "main": [[{ "node": "Fetch Page", "type": "main", "index": 0 }]] },
-    "Fetch Page": { "main": [[{ "node": "Extract Emails via Regex", "type": "main", "index": 0 }]] },
-    "Extract Emails via Regex": { "main": [[{ "node": "Filter Empty", "type": "main", "index": 0 }]] },
-    "Filter Empty": { "main": [[{ "node": "Save Contact", "type": "main", "index": 0 }]] },
-    "Save Contact": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

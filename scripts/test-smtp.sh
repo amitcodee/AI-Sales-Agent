@@ -25,7 +25,7 @@ echo "To: ${TO_EMAIL}"
 # First login to get token
 TOKEN=$(curl -s "${API_URL}/api/auth/login" \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@salesagent.local","password":"admin123"}' | \
+  -d "{\"email\":\"${ADMIN_EMAIL:-admin@salesagent.local}\",\"password\":\"${ADMIN_PASSWORD:-admin123}\"}" | \
   grep -o '"token":"[^"]*"' | cut -d'"' -f4)
 
 if [ -z "$TOKEN" ]; then

@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useApi } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
+import { label } from '../utils/format';
 import { Search, ChevronLeft, ChevronRight, ShieldCheck, ShieldAlert } from 'lucide-react';
 
 export default function Contacts() {
@@ -11,7 +14,7 @@ export default function Contacts() {
   if (search) params.set('search', search);
   if (statusFilter) params.set('status', statusFilter);
 
-  const { data, loading } = useApi(`/contacts?${params}`);
+  const { data, loading, error, refetch } = useApi(`/contacts?${params}`);
   const contacts = data?.contacts || [];
   const pagination = data?.pagination || {};
 
@@ -43,6 +46,7 @@ export default function Contacts() {
         </select>
       </div>
 
+      <ErrorBanner error={error} onRetry={refetch} />
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -70,9 +74,9 @@ export default function Contacts() {
                       {c.email}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{c.company_name || '-'}</td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-300"><Link to={`/leads/${c.lead_id}`} className="hover:text-primary-600">{c.company_name || '-'}</Link></td>
                   <td className="px-4 py-3 text-gray-500">{c.designation || c.role || '-'}</td>
-                  <td className="px-4 py-3"><span className={`badge ${statusBadge[c.status] || 'badge-gray'}`}>{c.status}</span></td>
+                  <td className="px-4 py-3"><span className={`badge ${statusBadge[c.status] || 'badge-gray'}`}>{label(c.status)}</span></td>
                   <td className="px-4 py-3 text-gray-500 text-xs">{c.source || '-'}</td>
                 </tr>
               ))}

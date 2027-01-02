@@ -1,8 +1,9 @@
 import { useApi } from '../hooks/useApi';
+import ErrorBanner from '../components/ErrorBanner';
 import { Activity as ActivityIcon } from 'lucide-react';
 
 export default function Activity() {
-  const { data, loading } = useApi('/activity?limit=100');
+  const { data, loading, error, refetch } = useApi('/activity?limit=100');
   const activities = data?.activities || [];
 
   return (
@@ -12,6 +13,7 @@ export default function Activity() {
         <p className="text-sm text-gray-500">System and user activity history</p>
       </div>
 
+      <ErrorBanner error={error} onRetry={refetch} />
       {loading ? (
         <div className="text-center py-8 text-gray-400">Loading...</div>
       ) : activities.length === 0 ? (

@@ -1,137 +1,74 @@
 {
   "name": "12 - Meeting Detection",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
+  "pinData": {},
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "detect-meeting",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "detect-meeting"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-detect-meeting"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT r.*, c.id AS contact_id, c.full_name AS contact_name, c.email AS contact_email, l.id AS lead_id, l.company_name FROM replies r JOIN contacts c ON r.contact_id = c.id JOIN leads l ON c.lead_id = l.id WHERE r.id = '{{$json.body.reply_id}}' AND r.meeting_intent = true LIMIT 1",
-        "options": {}
-      },
-      "id": "get-reply",
-      "name": "Get Reply with Meeting Intent",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const reply = $input.first().json;\nif (!reply || !reply.id) {\n  throw new Error('Reply not found or does not have meeting_intent=true: ' + $node.Webhook.json.body.reply_id);\n}\nreturn [{ json: reply }];"
-      },
-      "id": "validate-reply",
-      "name": "Validate Reply",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.OLLAMA_BASE_URL || 'http://localhost:11434'}}/api/generate",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({\n  model: $env.OLLAMA_MODEL || 'mistral',\n  prompt: 'Extract meeting details from this email reply.\\n\\nFrom: ' + $json.contact_name + ' <' + $json.contact_email + '>\\nCompany: ' + $json.company_name + '\\n\\nEmail body:\\n' + ($json.body_text || '').substring(0, 2000) + '\\n\\nExtract meeting details and return ONLY valid JSON:\\n{\"proposed_date\": \"ISO date string or null\", \"proposed_time\": \"time string or null\", \"timezone\": \"timezone or null\", \"meeting_type\": \"call|video|in_person|unknown\", \"duration_minutes\": number or null, \"contact_availability\": \"description of when they are available\", \"notes\": \"any other relevant details\", \"confidence\": \"high|medium|low\"}',\n  system: 'You are an expert at extracting structured meeting information from emails. Output only valid JSON, no markdown.',\n  stream: false,\n  options: { temperature: 0.1 }\n}) }}",
-        "options": { "timeout": 90000 }
-      },
-      "id": "extract-meeting-details",
-      "name": "Extract Meeting Details (Ollama)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "jsCode": "const response = $input.first().json;\nconst replyData = $node['Get Reply with Meeting Intent'].json;\n\nlet details;\ntry {\n  details = JSON.parse(response.response);\n} catch (e1) {\n  try {\n    const match = (response.response || '').match(/\\{[\\s\\S]*\\}/);\n    if (!match) throw new Error('No JSON block found');\n    details = JSON.parse(match[0]);\n  } catch (e2) {\n    details = {\n      proposed_date: null,\n      proposed_time: null,\n      timezone: null,\n      meeting_type: 'unknown',\n      duration_minutes: null,\n      contact_availability: 'See reply for details',\n      notes: replyData.body_text ? replyData.body_text.substring(0, 300) : '',\n      confidence: 'low'\n    };\n  }\n}\n\nreturn [{ json: {\n  reply_id: replyData.id,\n  contact_id: replyData.contact_id,\n  lead_id: replyData.lead_id,\n  contact_name: replyData.contact_name,\n  contact_email: replyData.contact_email,\n  company_name: replyData.company_name,\n  proposed_date: details.proposed_date || null,\n  proposed_time: details.proposed_time || null,\n  timezone: details.timezone || null,\n  meeting_type: details.meeting_type || 'unknown',\n  duration_minutes: details.duration_minutes || 30,\n  contact_availability: details.contact_availability || '',\n  notes: details.notes || '',\n  extraction_confidence: details.confidence || 'low',\n  status: 'pending_confirmation',\n  ai_model_used: response.model || 'unknown'\n} }];"
-      },
-      "id": "parse-meeting",
-      "name": "Parse Meeting Details",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/meetings",
+        "method": "POST",
+        "url": "http://ai-sales-backend:3001/api/webhooks/detect-meeting",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": { "timeout": 30000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "create-meeting",
-      "name": "Create Meeting Record",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1320, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/notify-admin",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ type: 'meeting_request', payload: { contact_name: $node['Parse Meeting Details'].json.contact_name, contact_email: $node['Parse Meeting Details'].json.contact_email, company_name: $node['Parse Meeting Details'].json.company_name, proposed_date: $node['Parse Meeting Details'].json.proposed_date, meeting_type: $node['Parse Meeting Details'].json.meeting_type, notes: $node['Parse Meeting Details'].json.notes } }) }}",
-        "options": { "timeout": 30000 }
-      },
-      "id": "notify-admin",
-      "name": "Notify Admin",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [1540, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('12_meeting_detection', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log Execution",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1760, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Reply with Meeting Intent", "type": "main", "index": 0 }]] },
-    "Get Reply with Meeting Intent": { "main": [[{ "node": "Validate Reply", "type": "main", "index": 0 }]] },
-    "Validate Reply": { "main": [[{ "node": "Extract Meeting Details (Ollama)", "type": "main", "index": 0 }]] },
-    "Extract Meeting Details (Ollama)": { "main": [[{ "node": "Parse Meeting Details", "type": "main", "index": 0 }]] },
-    "Parse Meeting Details": { "main": [[{ "node": "Create Meeting Record", "type": "main", "index": 0 }]] },
-    "Create Meeting Record": { "main": [[{ "node": "Notify Admin", "type": "main", "index": 0 }]] },
-    "Notify Admin": { "main": [[{ "node": "Log Execution", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "staticData": null,
-  "tags": [{ "name": "sales-agent" }],
-  "pinData": {}
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const validator = require('validator');
+const { normalizeWebsite, createLead, createLeads, importRows } = require('../services/leads');
 
 const router = express.Router();
 
@@ -13,8 +14,8 @@ router.get('/', authenticate, async (req, res, next) => {
       search, sort = 'created_at', order = 'DESC', min_score, source
     } = req.query;
 
-    const offset = (Math.max(1, parseInt(page)) - 1) * Math.min(100, parseInt(limit));
-    const pageLimit = Math.min(100, parseInt(limit));
+    const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, Math.min(100, parseInt(limit)));
+    const pageLimit = Math.max(1, Math.min(100, parseInt(limit)));
 
     let where = [];
     let params = [];
@@ -35,7 +36,7 @@ router.get('/', authenticate, async (req, res, next) => {
     const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
     const allowedSorts = ['created_at', 'company_name', 'qualification_score', 'status', 'updated_at'];
     const sortCol = allowedSorts.includes(sort) ? sort : 'created_at';
-    const sortOrder = order.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+    const sortOrder = String(order).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
     const countQuery = `SELECT COUNT(*) FROM leads l ${whereClause}`;
     const dataQuery = `
@@ -99,43 +100,17 @@ router.get('/:id', authenticate, async (req, res, next) => {
 // POST /api/leads - Create a lead
 router.post('/', authenticate, async (req, res, next) => {
   try {
-    const {
-      company_name, website, industry, location_country, location_city,
-      location_full, company_size, business_type, source, source_url,
-      tags, notes
-    } = req.body;
-
-    if (!company_name || !source) {
-      return res.status(400).json({ error: 'company_name and source are required' });
+    const { lead, duplicateId } = await createLead(req.body, 'manual_entry');
+    if (!lead) {
+      return res.status(409).json({ error: 'Lead with this website already exists', existingId: duplicateId });
     }
-
-    if (website && !validator.isURL(website, { require_protocol: true })) {
-      return res.status(400).json({ error: 'Invalid website URL' });
-    }
-
-    // Check duplicate by website
-    if (website) {
-      const existing = await db.query('SELECT id FROM leads WHERE website = $1', [website]);
-      if (existing.rows.length > 0) {
-        return res.status(409).json({ error: 'Lead with this website already exists', existingId: existing.rows[0].id });
-      }
-    }
-
-    const result = await db.query(
-      `INSERT INTO leads (company_name, website, industry, location_country, location_city,
-        location_full, company_size, business_type, source, source_url, tags, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [company_name, website, industry, location_country, location_city,
-       location_full, company_size, business_type, source || 'manual_entry', source_url,
-       tags || [], notes]
-    );
 
     await db.query(
       'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details) VALUES ($1,$2,$3,$4,$5)',
-      [req.user.id, 'lead_created', 'lead', result.rows[0].id, JSON.stringify({ company_name })]
+      [req.user.id, 'lead_created', 'lead', lead.id, JSON.stringify({ company_name: lead.company_name })]
     );
 
-    res.status(201).json({ lead: result.rows[0] });
+    res.status(201).json({ lead });
   } catch (err) {
     next(err);
   }
@@ -151,8 +126,16 @@ router.put('/:id', authenticate, async (req, res, next) => {
     const fields = [
       'company_name', 'website', 'industry', 'location_country', 'location_city',
       'location_full', 'company_size', 'business_type', 'source', 'source_url',
-      'status', 'qualification_score', 'tags', 'notes'
+      'status', 'qualification_score', 'tags', 'notes', 'phone'
     ];
+
+    if (req.body.website !== undefined) req.body.website = normalizeWebsite(req.body.website);
+    if (req.body.company_name !== undefined) {
+      if (typeof req.body.company_name !== 'string' || !req.body.company_name.trim()) {
+        return res.status(400).json({ error: 'company_name is required' });
+      }
+      req.body.company_name = req.body.company_name.trim();
+    }
 
     const updates = [];
     const values = [];
@@ -211,42 +194,29 @@ router.post('/bulk', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: 'leads array is required' });
     }
 
-    const results = { created: 0, duplicates: 0, errors: [] };
-
-    for (const lead of leads) {
-      try {
-        if (!lead.company_name) {
-          results.errors.push({ lead: lead.company_name, error: 'Missing company_name' });
-          continue;
-        }
-
-        if (lead.website) {
-          const existing = await db.query('SELECT id FROM leads WHERE website = $1', [lead.website]);
-          if (existing.rows.length > 0) {
-            results.duplicates++;
-            continue;
-          }
-        }
-
-        await db.query(
-          `INSERT INTO leads (company_name, website, industry, location_country, location_city,
-            location_full, company_size, business_type, source, source_url, tags)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [lead.company_name, lead.website, lead.industry, lead.location_country, lead.location_city,
-           lead.location_full, lead.company_size, lead.business_type, lead.source || 'discovery',
-           lead.source_url, lead.tags || []]
-        );
-        results.created++;
-      } catch (err) {
-        if (err.code === '23505') {
-          results.duplicates++;
-        } else {
-          results.errors.push({ lead: lead.company_name, error: err.message });
-        }
-      }
-    }
-
+    const { leads: _created, ...results } = await createLeads(leads, 'discovery');
     res.status(201).json(results);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/leads/import - Rows of an uploaded CSV or Excel file, sent in parts by the dashboard
+const IMPORT_MAX = 500;
+router.post('/import', authenticate, async (req, res, next) => {
+  try {
+    const { rows } = req.body;
+    if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ error: 'rows array is required' });
+    if (rows.length > IMPORT_MAX) return res.status(400).json({ error: `Send at most ${IMPORT_MAX} rows at once` });
+
+    const results = await importRows(rows);
+    await db.query(
+      'INSERT INTO activity_logs (user_id, action, entity_type, details) VALUES ($1, $2, $3, $4)',
+      [req.user.id, 'leads_imported', 'lead', JSON.stringify({
+        rows: rows.length, created: results.created, duplicates: results.duplicates, contacts: results.contacts, errors: results.errors.length,
+      })]
+    );
+    res.json(results);
   } catch (err) {
     next(err);
   }

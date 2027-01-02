@@ -2,7 +2,12 @@ const express = require('express');
 const db = require('../config/database');
 const { authenticate, requireRole } = require('../middleware/auth');
 
+const connections = require('../services/connections');
+
 const router = express.Router();
+
+// Saved through /connections only, which encrypts the passwords.
+const isReserved = (key) => key === connections.KEY;
 
 // GET /api/settings - Get all settings
 router.get('/', authenticate, async (req, res, next) => {
@@ -16,6 +21,33 @@ router.get('/', authenticate, async (req, res, next) => {
     }
 
     res.json({ settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/settings/connections - Mail servers, alert addresses and AI model, without passwords
+router.get('/connections', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    res.json(await connections.describe());
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/settings/connections/ai/models - Checks an API key by listing its models
+router.post('/connections/ai/models', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    res.json(await connections.listModels(req.body || {}));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/settings/connections/:section - smtp, imap, notifications, ollama or ai
+router.put('/connections/:section', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    res.json(await connections.save(req.params.section, req.body || {}, req.user.id));
   } catch (err) {
     next(err);
   }
@@ -48,6 +80,7 @@ router.put('/:key', authenticate, requireRole('admin'), async (req, res, next) =
     if (value === undefined) {
       return res.status(400).json({ error: 'value is required' });
     }
+    if (isReserved(req.params.key)) return res.status(400).json({ error: 'Use /settings/connections/:section' });
 
     const result = await db.query(
       `INSERT INTO settings (key, value, description, updated_by)
@@ -76,6 +109,7 @@ router.put('/', authenticate, requireRole('admin'), async (req, res, next) => {
     if (!settings || typeof settings !== 'object') {
       return res.status(400).json({ error: 'settings object is required' });
     }
+    if (Object.keys(settings).some(isReserved)) return res.status(400).json({ error: 'Use /settings/connections/:section' });
 
     await db.transaction(async (client) => {
       for (const [key, value] of Object.entries(settings)) {

@@ -42,7 +42,7 @@
 | T-025 | Web scraper service | COMPLETED | Fetch page, robots.txt, extract business info + contacts |
 | T-026 | Webhook endpoints for n8n | COMPLETED | 7 webhook routes for full pipeline |
 | T-027 | Security middleware | COMPLETED | Helmet, CORS, rate limit, JWT, webhook auth |
-| T-028 | Backend tests | BLOCKED | Requires PostgreSQL to run |
+| T-028 | Backend tests | COMPLETED | `npm test`, runs its own PostgreSQL |
 
 ## PHASE 5 - FRONTEND
 | ID | Task | Status | Notes |
@@ -69,7 +69,7 @@
 |----|------|--------|-------|
 | T-045 | Ollama setup instructions + modelfiles | COMPLETED | 2 modelfiles (sales-email, research-summary) |
 | T-046 | Prompt templates (all 7+) | COMPLETED | 7 prompt templates for all AI tasks |
-| T-047 | AI service tests | BLOCKED | Requires Ollama running |
+| T-047 | AI service tests | COMPLETED | Against a simulated Ollama. Real model output not judged |
 
 ## PHASE 7 - LEAD DISCOVERY
 | ID | Task | Status | Notes |
@@ -135,7 +135,7 @@
 ## PHASE 14 - INTEGRATION TESTING
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
-| T-081 | End-to-end test suite | BLOCKED | Needs PostgreSQL + SMTP + IMAP credentials |
+| T-081 | End-to-end test suite | COMPLETED | Simulated AI and mail server. Live credentials still to be tried |
 
 ## PHASE 15 - SECURITY & OPTIMIZATION
 | ID | Task | Status | Notes |
@@ -148,10 +148,10 @@
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
 | T-085 | Coolify deployment config | COMPLETED | Docker Compose + Dockerfiles |
-| T-086 | Production environment docs | COMPLETED | WORKFLOW_SETUP.md + .env.example |
+| T-086 | Production environment docs | COMPLETED | README.md, WORKFLOW_SETUP.md, .env.example |
 
 ## PHASE 17 - FINAL DELIVERY
 | ID | Task | Status | Notes |
 |----|------|--------|-------|
-| T-087 | Final verification + README | IN_PROGRESS | |
-| T-088 | Complete documentation | IN_PROGRESS | |
+| T-087 | Final verification + README | COMPLETED | See TEST_REPORT.md |
+| T-088 | Complete documentation | COMPLETED | |

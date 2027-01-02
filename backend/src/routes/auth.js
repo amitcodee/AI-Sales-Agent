@@ -1,5 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
+const rateLimit = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 const db = require('../config/database');
@@ -9,11 +10,22 @@ const validator = require('validator');
 const router = express.Router();
 
 // POST /api/auth/login
-router.post('/login', async (req, res, next) => {
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Behind several proxies all clients can share one IP, so include the account.
+  keyGenerator: (req) => `${req.ip}|${String(req.body?.email).toLowerCase()}`,
+  message: { error: 'Too many failed logins, try again in 15 minutes' },
+});
+
+router.post('/login', loginLimiter, async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
 
@@ -72,7 +84,8 @@ router.post('/login', async (req, res, next) => {
 
 // GET /api/auth/me
 router.get('/me', authenticate, (req, res) => {
-  res.json({ user: req.user });
+  const { id, email, full_name, role } = req.user;
+  res.json({ user: { id, email, fullName: full_name, role } });
 });
 
 // POST /api/auth/change-password
@@ -80,7 +93,7 @@ router.post('/change-password', authenticate, async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body;
 
-    if (!currentPassword || !newPassword) {
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
       return res.status(400).json({ error: 'Current and new password required' });
     }
 
@@ -92,7 +105,7 @@ router.post('/change-password', authenticate, async (req, res, next) => {
     const valid = await bcrypt.compare(currentPassword, result.rows[0].password_hash);
 
     if (!valid) {
-      return res.status(401).json({ error: 'Current password is incorrect' });
+      return res.status(400).json({ error: 'Current password is incorrect' });
     }
 
     const hash = await bcrypt.hash(newPassword, config.bcrypt.rounds);

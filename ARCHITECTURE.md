@@ -1,5 +1,7 @@
 # Autonomous AI Sales Agent - Architecture & Implementation Plan
 
+> This is the original plan. As built, the pipeline logic lives in `backend/src/services/pipeline.js` and the n8n workflows only trigger it. See [README.md](README.md) for the current picture.
+
 ## System Overview
 
 An autonomous sales pipeline that discovers leads, researches businesses, finds emails, crafts personalized cold emails, sends them via SMTP, handles follow-ups, detects replies/meetings, and provides a CRM dashboard. Runs locally with no paid AI API dependencies.

@@ -55,7 +55,8 @@ export default function Sidebar({ open, onClose }) {
             <NavLink
               key={item.path}
               to={item.path}
-              onClick={onClose}
+              onClick={() => { if (window.innerWidth < 1024) onClose(); }}
+              title={item.label}
               className={({ isActive }) => `
                 flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors
                 ${isActive

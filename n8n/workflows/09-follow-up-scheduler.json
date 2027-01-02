@@ -1,101 +1,68 @@
 {
   "name": "09 - Follow-up Scheduler",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
   "nodes": [
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "hours", "hoursInterval": 1 }]
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
         }
       },
       "id": "schedule",
-      "name": "Hourly Check",
+      "name": "Hourly",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [220, 300]
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT fs.*, c.email AS contact_email, c.full_name, ec.lead_id FROM follow_up_schedules fs JOIN contacts c ON fs.contact_id = c.id JOIN email_campaigns ec ON fs.campaign_id = ec.id WHERE fs.status = 'scheduled' AND fs.scheduled_date <= NOW() ORDER BY fs.scheduled_date ASC LIMIT 10",
-        "options": {}
-      },
-      "id": "get-due",
-      "name": "Get Due Follow-ups",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "jsCode": "const items = $input.all();\nif (!items.length || !items[0].json.id) {\n  return [{ json: { _skip: true, message: 'No follow-ups due' } }];\n}\nreturn items;"
-      },
-      "id": "check-empty",
-      "name": "Check if Any Due",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "conditions": [
-            { "id": "not-skip", "leftValue": "={{ $json._skip }}", "rightValue": true, "operator": { "type": "boolean", "operation": "notEqual" } }
-          ]
-        }
-      },
-      "id": "filter",
-      "name": "Filter",
-      "type": "n8n-nodes-base.filter",
-      "typeVersion": 2,
-      "position": [880, 300]
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/generate-email",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
-          ]
-        },
+        "method": "POST",
+        "url": "http://ai-sales-backend:3001/api/webhooks/process-followups",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ campaign_id: $json.campaign_id, contact_id: $json.contact_id, lead_id: $json.lead_id, email_type: $json.email_type }) }}",
-        "options": { "timeout": 120000 }
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "generate-followup",
-      "name": "Generate Follow-up Email",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1100, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE follow_up_schedules SET status = 'ready', message_id = '{{$json.message.id}}' WHERE id = '{{$node[\"Get Due Follow-ups\"].json.id}}'",
-        "options": {}
-      },
-      "id": "update-status",
-      "name": "Update Status",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [1320, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Hourly Check": { "main": [[{ "node": "Get Due Follow-ups", "type": "main", "index": 0 }]] },
-    "Get Due Follow-ups": { "main": [[{ "node": "Check if Any Due", "type": "main", "index": 0 }]] },
-    "Check if Any Due": { "main": [[{ "node": "Filter", "type": "main", "index": 0 }]] },
-    "Filter": { "main": [[{ "node": "Generate Follow-up Email", "type": "main", "index": 0 }]] },
-    "Generate Follow-up Email": { "main": [[{ "node": "Update Status", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "tags": [{ "name": "sales-agent" }]
+    "Hourly": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

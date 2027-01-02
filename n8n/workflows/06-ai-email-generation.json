@@ -1,76 +1,72 @@
 {
   "name": "06 - AI Email Generation",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    {
+      "name": "sales-agent"
+    }
+  ],
   "nodes": [
     {
       "parameters": {
         "httpMethod": "POST",
         "path": "generate-email",
+        "responseMode": "lastNode",
         "options": {}
       },
       "id": "webhook",
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 300],
-      "webhookId": "generate-email"
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "sales-agent-generate-email"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT c.*, l.company_name, l.website, l.industry, r.summary, r.pain_points, r.opportunities, r.tech_stack FROM contacts c JOIN leads l ON c.lead_id = l.id LEFT JOIN research r ON r.lead_id = l.id WHERE c.id = '{{$json.body.contact_id}}' LIMIT 1",
-        "options": {}
-      },
-      "id": "get-data",
-      "name": "Get Contact & Research",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [440, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
-    },
-    {
-      "parameters": {
-        "url": "={{$env.API_BASE_URL || 'http://localhost:3001'}}/api/webhooks/generate-email",
+        "method": "POST",
+        "url": "http://ai-sales-backend:3001/api/webhooks/generate-email",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
-            { "name": "X-Webhook-Secret", "value": "={{$env.WEBHOOK_SECRET}}" },
-            { "name": "Content-Type", "value": "application/json" }
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $json.headers['x-webhook-secret'] || '' }}"
+            }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ campaign_id: $node.Webhook.json.body.campaign_id, contact_id: $json.id, lead_id: $json.lead_id, email_type: $node.Webhook.json.body.email_type || 'initial' }) }}",
-        "options": { "timeout": 120000 }
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 900000
+        }
       },
-      "id": "generate",
-      "name": "Generate via Backend",
+      "id": "call-backend",
+      "name": "Call Backend",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [660, 300]
-    },
-    {
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_executions (workflow_name, status, items_processed, completed_at) VALUES ('06_email_generation', 'completed', 1, NOW())",
-        "options": {}
-      },
-      "id": "log",
-      "name": "Log",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [880, 300],
-      "credentials": {
-        "postgres": { "id": "POSTGRES_CREDENTIAL_ID", "name": "Sales Agent DB" }
-      }
+      "position": [
+        480,
+        300
+      ]
     }
   ],
   "connections": {
-    "Webhook": { "main": [[{ "node": "Get Contact & Research", "type": "main", "index": 0 }]] },
-    "Get Contact & Research": { "main": [[{ "node": "Generate via Backend", "type": "main", "index": 0 }]] },
-    "Generate via Backend": { "main": [[{ "node": "Log", "type": "main", "index": 0 }]] }
-  },
-  "settings": { "executionOrder": "v1" },
-  "tags": [{ "name": "sales-agent" }]
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

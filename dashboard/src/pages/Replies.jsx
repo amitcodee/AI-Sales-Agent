@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { useApi } from '../hooks/useApi';
+import { useApi, useAction } from '../hooks/useApi';
+import api from '../utils/api';
+import ErrorBanner from '../components/ErrorBanner';
+import { label } from '../utils/format';
 import { Inbox, ThumbsUp, ThumbsDown, MessageCircle, Calendar } from 'lucide-react';
 
 const classificationIcons = {
@@ -21,23 +24,36 @@ export default function Replies() {
   const params = new URLSearchParams({ limit: 50 });
   if (filter) params.set('classification', filter);
 
-  const { data, loading } = useApi(`/replies?${params}`);
+  const { busy, run } = useAction();
+  const { data, loading, error, refetch } = useApi(`/replies?${params}`);
   const replies = data?.replies || [];
 
-  const { data: detail } = useApi(selected ? `/replies/${selected}` : null, { autoFetch: !!selected });
+  const { data: detail, refetch: refetchDetail } = useApi(selected ? `/replies/${selected}` : null);
+
+  const act = async (key, request, success) => {
+    await run(key, request, success);
+    refetch();
+    refetchDetail();
+  };
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-bold">Reply Inbox</h2>
-        <p className="text-sm text-gray-500">{replies.length} replies</p>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold">Reply Inbox</h2>
+          <p className="text-sm text-gray-500">{data?.pagination?.total || 0} replies</p>
+        </div>
+        <button className="btn-secondary" disabled={busy !== null} onClick={() => act('inbox', () => api.post('/pipeline/jobs/inbox'), r => r.skipped || `${r.processed} new replies`)}>
+          {busy === 'inbox' ? 'Checking...' : 'Check inbox now'}
+        </button>
       </div>
+      <ErrorBanner error={error} onRetry={refetch} />
 
       <div className="flex gap-2 flex-wrap">
-        {['', 'positive', 'interested', 'meeting_request', 'pricing_request', 'negative', 'out_of_office', 'unsubscribe'].map(f => (
+        {['', 'positive', 'interested', 'meeting_request', 'pricing_request', 'more_info', 'not_interested', 'negative', 'out_of_office', 'unsubscribe', 'bounce'].map(f => (
           <button key={f} onClick={() => setFilter(f)}
             className={`text-xs px-3 py-1.5 rounded-full ${filter === f ? 'bg-primary-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
-            {f || 'All'}
+            {label(f) || 'All'}
           </button>
         ))}
       </div>
@@ -65,7 +81,7 @@ export default function Replies() {
                       <p className="font-medium text-sm truncate">{r.from_name || r.from_email}</p>
                       <p className="text-xs text-gray-500 truncate">{r.subject || 'No subject'}</p>
                       <div className="flex items-center gap-2 mt-1">
-                        {r.classification && <span className={`badge text-xs ${sentimentBadge[r.sentiment] || 'badge-gray'}`}>{r.classification}</span>}
+                        {r.classification && <span className={`badge text-xs ${sentimentBadge[r.sentiment] || 'badge-gray'}`}>{label(r.classification)}</span>}
                         <span className="text-xs text-gray-400">{new Date(r.received_at).toLocaleString()}</span>
                       </div>
                     </div>
@@ -85,9 +101,17 @@ export default function Replies() {
                     <p className="text-sm font-medium mt-2">{detail.reply.subject}</p>
                   </div>
                   <div className="flex gap-2">
-                    {detail.reply.classification && <span className={`badge ${sentimentBadge[detail.reply.sentiment] || 'badge-gray'}`}>{detail.reply.classification}</span>}
+                    {detail.reply.classification && <span className={`badge ${sentimentBadge[detail.reply.sentiment] || 'badge-gray'}`}>{label(detail.reply.classification)}</span>}
                     {detail.reply.has_meeting_intent && <span className="badge badge-purple">Meeting Intent</span>}
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mb-4">
+                  <select className="input-field w-auto" aria-label="Classification" disabled={busy !== null} value={detail.reply.classification || ''}
+                    onChange={e => act('set', () => api.put(`/replies/${selected}/classify`, { classification: e.target.value, sentiment: detail.reply.sentiment || 'neutral', has_meeting_intent: detail.reply.has_meeting_intent }), 'Classification saved')}>
+                    <option value="" disabled>Not classified</option>
+                    {['positive', 'interested', 'meeting_request', 'pricing_request', 'more_info', 'not_interested', 'negative', 'out_of_office', 'unsubscribe', 'bounce', 'spam', 'unknown'].map(c => <option key={c} value={c}>{label(c)}</option>)}
+                  </select>
+                  <button className="btn-secondary" disabled={busy !== null} onClick={() => act('ai', () => api.post(`/pipeline/replies/${selected}/classify`), 'Classified')}>{busy === 'ai' ? 'Reading...' : 'Classify with AI'}</button>
                 </div>
                 {detail.reply.ai_summary && (
                   <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg mb-4">

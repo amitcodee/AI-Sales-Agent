@@ -27,16 +27,18 @@ class ApiClient {
 
     const response = await fetch(`${API_BASE}${path}`, opts);
 
-    if (response.status === 401) {
+    // A wrong password is also a 401, but there is no session to expire.
+    if (response.status === 401 && path !== '/auth/login') {
       this.setToken(null);
       window.location.href = '/login';
       throw new Error('Session expired');
     }
 
-    const data = await response.json();
+    // A proxy timeout or restart answers with HTML.
+    const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      throw new Error(data.error || `Request failed: ${response.status}`);
+      throw new Error(data.error || `The server did not answer properly (${response.status})`);
     }
 
     return data;
